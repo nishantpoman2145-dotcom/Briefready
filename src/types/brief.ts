@@ -1,0 +1,79 @@
+export type RiskLevel = 'High Risk' | 'Medium Risk';
+
+export interface ConfirmedRequirement {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+export interface UnclearWordingItem {
+  id: string;
+  phrase: string;
+  riskLevel: RiskLevel;
+  explanation: string;
+}
+
+export interface MissingDecisionItem {
+  id: string;
+  topic: string;
+  status: 'Needs Decision';
+  impact: string;
+}
+
+export interface DeliverableItem {
+  id: string;
+  text: string;
+  completed: boolean;
+}
+
+export interface ClientQuestionItem {
+  id: string;
+  question: string;
+}
+
+export interface BriefAttachment {
+  name: string;
+  mimeType: string;
+  size: number;
+  dataBase64: string;
+  previewUrl?: string;
+}
+
+export interface RevisionSummary {
+  resolvedDecisions: string[];
+  newlyConfirmed: string[];
+  remainingOpenCount: number;
+}
+
+export interface StructuredBrief {
+  projectTitle: string;
+  quotedOriginalRequest: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  confirmedRequirements: ConfirmedRequirement[];
+  unclearWording: UnclearWordingItem[];
+  missingDecisions: MissingDecisionItem[];
+  deliverables: DeliverableItem[];
+  clientQuestions: ClientQuestionItem[];
+  revisionSummary?: RevisionSummary;
+  source: 'gemini' | 'local-parser';
+  generatedAt: string;
+}
+
+export interface BriefThreadTurn {
+  id: string;
+  turnNumber: number;
+  kind: 'initial' | 'client-update';
+  submittedText: string;
+  submittedAttachmentName?: string;
+  submittedAttachmentMimeType?: string;
+  brief: StructuredBrief;
+  reviewAcknowledged: boolean;
+}
+
+export interface SampleRequest {
+  id: string;
+  label: string;
+  clientType: string;
+  text: string;
+}
