@@ -406,6 +406,197 @@ interface AnswerResolutionRule {
   deliverableAddition?: string;
 }
 
+const ACCEPTANCE_CRITERIA_PATTERN =
+  /\b(?:acceptance criteria|success criteria|definition of done|out[- ]of[- ]scope)\b/i;
+
+const ACCEPTANCE_AMBIGUITY_PATTERN =
+  /acceptance\s*criteria|success\s*criteria|definition\s*of\s*done|out[- ]of[- ]scope/i;
+
+const GREETING_OR_BOILERPLATE_LINE =
+  /^(?:(?:hi|hello|hey|dear|greetings|good\s+(?:morning|afternoon|evening))(?:\b[^.!?\n]*)?|(?:thanks|thank you|cheers|best(?:\s+regards)?|kind\s+regards|regards|sincerely|warmly)(?:\b[^.!?\n]*)?|(?:here\s+(?:are|is)\s+(?:our|the|my)\s+(?:answers?|updates?|details?|responses?|notes?)|please\s+find\s+(?:below|our\s+answers?)|see\s+(?:below|attached)))[,:!.\s]*$/i;
+
+const LEADING_INLINE_GREETING =
+  /^(?:hi|hello|hey|dear)(?:\s+[^,!.\n]{1,35})?[,!]\s+/i;
+
+const EXPLICIT_HEADER_LINE = /^([A-Za-z0-9 &/,()'-]{2,65}):(?:\s+(.*))?$/;
+const BULLET_OR_NUMBERED_LINE = /^(?:[-*•]+|\d+[.)])\s+(.*)$/;
+
+interface ReplySection {
+  header?: string;
+  body: string;
+  fullText: string;
+}
+
+function isGreetingOrBoilerplateLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  return GREETING_OR_BOILERPLATE_LINE.test(trimmed);
+}
+
+function stripLeadingGreeting(text: string): string {
+  return text.replace(LEADING_INLINE_GREETING, '').trim();
+}
+
+function splitIntoSentences(paragraph: string): string[] {
+  const normalized = paragraph.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+  return normalized
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseReplySections(rawText: string): ReplySection[] {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split('\n');
+  const sections: Array<{ header?: string; bodyLines: string[]; expectingBodyAfterBareHeader: boolean }> = [];
+  let current: { header?: string; bodyLines: string[]; expectingBodyAfterBareHeader: boolean } | null = null;
+
+  const flush = () => {
+    if (!current) return;
+    const body = current.bodyLines.join(' ').replace(/\s+/g, ' ').trim();
+    if (current.header || body) {
+      sections.push(current);
+    }
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flush();
+      continue;
+    }
+
+    if (isGreetingOrBoilerplateLine(trimmed)) {
+      continue;
+    }
+
+    const cleanedLine = stripLeadingGreeting(trimmed);
+    if (!cleanedLine) continue;
+
+    const headerMatch = cleanedLine.match(EXPLICIT_HEADER_LINE);
+    const bulletMatch = cleanedLine.match(BULLET_OR_NUMBERED_LINE);
+
+    if (headerMatch && !/^https?$/i.test(headerMatch[1].trim())) {
+      flush();
+      const header = headerMatch[1].trim();
+      const inlineBody = (headerMatch[2] ?? '').trim();
+      current = {
+        header,
+        bodyLines: inlineBody ? [inlineBody] : [],
+        expectingBodyAfterBareHeader: inlineBody.length === 0,
+      };
+      continue;
+    }
+
+    if (bulletMatch) {
+      const bulletContent = bulletMatch[1].trim();
+      if (current && current.expectingBodyAfterBareHeader) {
+        current.bodyLines.push(bulletContent);
+        continue;
+      }
+      flush();
+      const inlineBulletHeader = bulletContent.match(EXPLICIT_HEADER_LINE);
+      if (inlineBulletHeader && !/^https?$/i.test(inlineBulletHeader[1].trim())) {
+        const header = inlineBulletHeader[1].trim();
+        const inlineBody = (inlineBulletHeader[2] ?? '').trim();
+        current = {
+          header,
+          bodyLines: inlineBody ? [inlineBody] : [],
+          expectingBodyAfterBareHeader: inlineBody.length === 0,
+        };
+      } else {
+        current = {
+          bodyLines: [bulletContent],
+          expectingBodyAfterBareHeader: false,
+        };
+      }
+      continue;
+    }
+
+    if (!current) {
+      current = {
+        bodyLines: [cleanedLine],
+        expectingBodyAfterBareHeader: false,
+      };
+    } else {
+      current.bodyLines.push(cleanedLine);
+      current.expectingBodyAfterBareHeader = false;
+    }
+  }
+
+  flush();
+
+  return sections.map((sec) => {
+    const body = sec.bodyLines.join(' ').replace(/\s+/g, ' ').trim();
+    const fullText = sec.header
+      ? body
+        ? `${sec.header}: ${body}`
+        : sec.header
+      : body;
+    return {
+      header: sec.header,
+      body,
+      fullText,
+    };
+  });
+}
+
+function extractMatchedDetail(cleanedAnswers: string, pattern: RegExp): string | undefined {
+  if (!cleanedAnswers) return undefined;
+
+  const sections = parseReplySections(cleanedAnswers);
+  const extractedParts: string[] = [];
+
+  for (const section of sections) {
+    if (section.header && pattern.test(section.header)) {
+      const value = section.body || section.fullText;
+      if (value) {
+        const formatted =
+          extractedParts.length > 0 && section.header
+            ? `${section.header}: ${value}`
+            : value;
+        extractedParts.push(formatted);
+      }
+      continue;
+    }
+
+    if (!pattern.test(section.fullText)) continue;
+
+    const sentences = splitIntoSentences(section.body || section.fullText);
+    if (sentences.length <= 1) {
+      const value = section.body || section.fullText;
+      if (value) extractedParts.push(value);
+      continue;
+    }
+
+    const matchingIndices: number[] = [];
+    sentences.forEach((sentence, idx) => {
+      if (pattern.test(sentence)) {
+        matchingIndices.push(idx);
+      }
+    });
+
+    if (matchingIndices.length === 0) {
+      const value = section.body || section.fullText;
+      if (value) extractedParts.push(value);
+      continue;
+    }
+
+    const firstMatchIdx = matchingIndices[0];
+    if (firstMatchIdx === 0 && (sentences[0].endsWith(':') || sentences.length <= 3)) {
+      extractedParts.push(sentences.join(' '));
+    } else {
+      extractedParts.push(matchingIndices.map((idx) => sentences[idx]).join(' '));
+    }
+  }
+
+  return extractedParts.length > 0 ? extractedParts.join(' ') : undefined;
+}
+
 const ANSWER_RESOLUTION_RULES: AnswerResolutionRule[] = [
   {
     topicPattern: /payment|gateway|currenc|tax/i,
@@ -503,10 +694,7 @@ export function updateBriefLocally(
       newlyConfirmed.push(title);
       if (!confirmedRequirements.some((r) => r.title === title)) {
         const snippetMatch = matchedRule
-          ? cleanedAnswers
-              .split(/[.!?\n]+/)
-              .map((s) => s.trim())
-              .find((s) => matchedRule.answerPattern.test(s))
+          ? extractMatchedDetail(cleanedAnswers, matchedRule.answerPattern)
           : undefined;
         confirmedRequirements.push({
           id: `req-${confirmedRequirements.length + 1}-${Date.now()}`,
@@ -535,33 +723,22 @@ export function updateBriefLocally(
     }
   }
 
-  // Also check if client provided concrete sentences that weren't captured by specific decision rules
-  if (cleanedAnswers) {
-    const answerClauses = cleanedAnswers
-      .split(/[.!?\n]+/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 10);
-
-    if (newlyConfirmed.length === 0 && answerClauses.length > 0) {
-      answerClauses.slice(0, 2).forEach((clause, idx) => {
-        const title = `Client Clarification ${idx + 1}`;
-        confirmedRequirements.push({
-          id: `req-clar-${Date.now()}-${idx}`,
-          title,
-          detail: clause,
-        });
-        newlyConfirmed.push(clause);
-      });
-    }
-  }
-
-  // Resolve clarified ambiguities
+  // Resolve clarified ambiguities (including Unspecified Acceptance Criteria)
+  let acceptanceAmbiguityResolved = false;
   let remainingAmbiguities = previousBrief.unclearWording.filter((item) => {
     if (isFinalConfirmation) {
       resolvedDecisions.push(`Finalized ambiguity (${item.phrase})`);
       return false;
     }
     if (!cleanedAnswers) return true;
+    if (
+      ACCEPTANCE_AMBIGUITY_PATTERN.test(item.phrase) &&
+      ACCEPTANCE_CRITERIA_PATTERN.test(cleanedAnswers)
+    ) {
+      acceptanceAmbiguityResolved = true;
+      resolvedDecisions.push(`Resolved [${item.riskLevel} Ambiguity] ${item.phrase}`);
+      return false;
+    }
     if (/fast|speed/i.test(item.phrase) && /\b\d+\s?(s|sec|seconds|ms)\b|\blighthouse\b|\bunder\b/i.test(cleanedAnswers)) {
       resolvedDecisions.push(`Clarified performance expectation (${item.phrase})`);
       return false;
@@ -576,6 +753,39 @@ export function updateBriefLocally(
     }
     return true;
   });
+
+  if (cleanedAnswers && (acceptanceAmbiguityResolved || ACCEPTANCE_CRITERIA_PATTERN.test(cleanedAnswers))) {
+    const acceptanceDetail =
+      extractMatchedDetail(cleanedAnswers, ACCEPTANCE_CRITERIA_PATTERN) || cleanedAnswers;
+    const acceptanceTitle = 'Acceptance Criteria & Out-of-Scope Boundaries Confirmed';
+    if (!confirmedRequirements.some((r) => r.title === acceptanceTitle)) {
+      confirmedRequirements.push({
+        id: `req-acceptance-${Date.now()}`,
+        title: acceptanceTitle,
+        detail: acceptanceDetail,
+      });
+    }
+    if (!newlyConfirmed.includes(acceptanceTitle)) {
+      newlyConfirmed.push(acceptanceTitle);
+    }
+  }
+
+  // Also check if client provided concrete paragraphs/sentences that weren't captured by specific rules
+  if (cleanedAnswers && newlyConfirmed.length === 0) {
+    const answerSections = parseReplySections(cleanedAnswers)
+      .map((sec) => sec.body || sec.fullText)
+      .filter((text) => text.length > 10);
+
+    answerSections.slice(0, 2).forEach((clause, idx) => {
+      const title = `Client Clarification ${idx + 1}`;
+      confirmedRequirements.push({
+        id: `req-clar-${Date.now()}-${idx}`,
+        title,
+        detail: clause,
+      });
+      newlyConfirmed.push(clause);
+    });
+  }
 
   if (isFinalConfirmation) {
     remainingMissingDecisions = [];

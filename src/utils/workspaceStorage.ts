@@ -1,0 +1,122 @@
+import type { BriefThreadTurn } from '../types/brief.ts';
+
+const WORKSPACE_STORAGE_KEY = 'briefready-workspace-v1';
+const JUDGE_BANNER_DISMISSED_KEY = 'briefready-judge-banner-dismissed';
+
+export type StoredWorkspaceView = 'intake' | 'example';
+export type StoredAnalysisEngine = 'auto' | 'local';
+
+export interface PersistedWorkspaceState {
+  v: 1;
+  activeView: StoredWorkspaceView;
+  engine: StoredAnalysisEngine;
+  inputText: string;
+  turns: BriefThreadTurn[];
+  selectedExampleId: string;
+  exampleInputText: string;
+  exampleTurns: BriefThreadTurn[];
+}
+
+function isValidTurnArray(value: unknown): value is BriefThreadTurn[] {
+  if (!Array.isArray(value)) return false;
+  return value.every((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const t = item as Partial<BriefThreadTurn>;
+    return (
+      typeof t.id === 'string' &&
+      typeof t.turnNumber === 'number' &&
+      typeof t.submittedText === 'string' &&
+      Boolean(t.brief) &&
+      typeof t.brief === 'object' &&
+      typeof t.brief?.projectTitle === 'string' &&
+      Array.isArray(t.brief?.deliverables) &&
+      Array.isArray(t.brief?.confirmedRequirements) &&
+      Array.isArray(t.brief?.missingDecisions) &&
+      Array.isArray(t.brief?.unclearWording) &&
+      Array.isArray(t.brief?.clientQuestions)
+    );
+  });
+}
+
+export function loadWorkspaceState(): Partial<PersistedWorkspaceState> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceState>;
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) {
+      return null;
+    }
+
+    const result: Partial<PersistedWorkspaceState> = {};
+    if (parsed.activeView === 'intake' || parsed.activeView === 'example') {
+      result.activeView = parsed.activeView;
+    }
+    if (parsed.engine === 'auto' || parsed.engine === 'local') {
+      result.engine = parsed.engine;
+    }
+    if (typeof parsed.inputText === 'string') {
+      result.inputText = parsed.inputText;
+    }
+    if (isValidTurnArray(parsed.turns)) {
+      result.turns = parsed.turns;
+    }
+    if (typeof parsed.selectedExampleId === 'string') {
+      result.selectedExampleId = parsed.selectedExampleId;
+    }
+    if (typeof parsed.exampleInputText === 'string') {
+      result.exampleInputText = parsed.exampleInputText;
+    }
+    if (isValidTurnArray(parsed.exampleTurns)) {
+      result.exampleTurns = parsed.exampleTurns;
+    }
+
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export function saveWorkspaceState(state: Omit<PersistedWorkspaceState, 'v'>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: PersistedWorkspaceState = {
+      v: 1,
+      ...state,
+    };
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Gracefully ignore storage quota or private-browsing errors
+  }
+}
+
+export function clearWorkspaceState(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal failure
+  }
+}
+
+export function loadJudgeBannerDismissed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(JUDGE_BANNER_DISMISSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveJudgeBannerDismissed(dismissed: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (dismissed) {
+      window.localStorage.setItem(JUDGE_BANNER_DISMISSED_KEY, 'true');
+    } else {
+      window.localStorage.removeItem(JUDGE_BANNER_DISMISSED_KEY);
+    }
+  } catch {
+    // Ignore storage failure
+  }
+}

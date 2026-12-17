@@ -103,6 +103,23 @@ interface ServerAttachmentInput {
   dataBase64: string;
 }
 
+const GEMINI_MODEL_CANDIDATES = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+const GEMINI_REQUEST_TIMEOUT_MS = 6500;
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function analyzeWithGemini(
   requestText: string,
   attachment: ServerAttachmentInput | undefined,
@@ -134,20 +151,38 @@ async function analyzeWithGemini(
 
   parts.push({ text: promptText });
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts },
-    config: {
-      systemInstruction:
-        'You are a senior digital agency technical producer and solutions architect. Analyze vague client requests (and any attached screenshot, wireframe image, or PDF brief) with crisp, pragmatic clarity. Quote exact ambiguous phrases or unclear visual/document requirements, surface concrete missing business and technical decisions, produce an actionable deliverables checklist (5-7 items), and write direct, client-ready follow-up questions (4-6 items). Avoid fluff or generic filler.',
-      responseMimeType: 'application/json',
-      responseSchema: briefResponseSchema,
-    },
-  });
+  let rawText = '';
+  let lastError: unknown = null;
 
-  const rawText = response.text?.trim();
+  for (const model of GEMINI_MODEL_CANDIDATES) {
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: { parts },
+          config: {
+            systemInstruction:
+              'You are a senior digital agency technical producer and solutions architect. Analyze vague client requests (and any attached screenshot, wireframe image, or PDF brief) with crisp, pragmatic clarity. Quote exact ambiguous phrases or unclear visual/document requirements, surface concrete missing business and technical decisions, produce an actionable deliverables checklist (5-7 items), and write direct, client-ready follow-up questions (4-6 items). Avoid fluff or generic filler.',
+            responseMimeType: 'application/json',
+            responseSchema: briefResponseSchema,
+          },
+        }),
+        GEMINI_REQUEST_TIMEOUT_MS,
+        `Gemini ${model}`,
+      );
+      const candidateText = response.text?.trim();
+      if (candidateText) {
+        rawText = candidateText;
+        break;
+      }
+      lastError = new Error(`Gemini (${model}) returned an empty response.`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
   if (!rawText) {
-    throw new Error('Gemini returned an empty response.');
+    throw lastError instanceof Error ? lastError : new Error('Gemini returned an empty response.');
   }
 
   const parsed = JSON.parse(rawText) as {
@@ -262,23 +297,41 @@ async function updateWithGemini(
     : '';
 
   parts.push({
-    text: `Here is the PREVIOUS structured brief:\n${contextSummary}\n\nHere are the CLIENT'S UPDATED ANSWERS${attachment ? ` (along with attached ${attachment.mimeType === 'application/pdf' ? 'PDF' : 'image'} "${attachment.name}")` : ''}:\n"""\n${answersText || 'See attached file.'}\n"""\n\nUpdate the brief cleanly: keep earlier confirmed requirements, promote resolved missing decisions/clarifications into Confirmed Requirements, remove resolved items from Missing Decisions and Unclear Wording, refine the Deliverables Checklist, and leave only remaining unanswered Client Questions.${finalRoundDirective}`,
+    text: `Here is the PREVIOUS structured brief:\n${contextSummary}\n\nHere are the CLIENT'S UPDATED ANSWERS${attachment ? ` (along with attached ${attachment.mimeType === 'application/pdf' ? 'PDF' : 'image'} "${attachment.name}")` : ''}:\n"""\n${answersText || 'See attached file.'}\n"""\n\nUpdate the brief cleanly: keep earlier confirmed requirements, extract complete sentence or paragraph details following any matched keyword/header (do not truncate at newlines or greetings), promote resolved missing decisions/clarifications into Confirmed Requirements, remove resolved items from Missing Decisions and Unclear Wording (specifically resolving "Unspecified Acceptance Criteria" if the client addresses acceptance criteria, success criteria, definition of done, or out of scope), refine the Deliverables Checklist, and leave only remaining unanswered Client Questions.${finalRoundDirective}`,
   });
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: { parts },
-    config: {
-      systemInstruction:
-        'You are a senior digital agency technical producer updating a living project brief after receiving client follow-up answers. Never lose previously confirmed requirements unless contradicted by the client. Accurately move resolved gaps into Confirmed Requirements and produce an updated deliverables checklist and remaining follow-up questions.',
-      responseMimeType: 'application/json',
-      responseSchema: updateBriefResponseSchema,
-    },
-  });
+  let rawText = '';
+  let lastError: unknown = null;
 
-  const rawText = response.text?.trim();
+  for (const model of GEMINI_MODEL_CANDIDATES) {
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: { parts },
+          config: {
+            systemInstruction:
+              'You are a senior digital agency technical producer updating a living project brief after receiving client follow-up answers. Never lose previously confirmed requirements unless contradicted by the client. Accurately move resolved gaps into Confirmed Requirements and produce an updated deliverables checklist and remaining follow-up questions.',
+            responseMimeType: 'application/json',
+            responseSchema: updateBriefResponseSchema,
+          },
+        }),
+        GEMINI_REQUEST_TIMEOUT_MS,
+        `Gemini ${model}`,
+      );
+      const candidateText = response.text?.trim();
+      if (candidateText) {
+        rawText = candidateText;
+        break;
+      }
+      lastError = new Error(`Gemini (${model}) returned an empty update response.`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
   if (!rawText) {
-    throw new Error('Gemini returned an empty update response.');
+    throw lastError instanceof Error ? lastError : new Error('Gemini returned an empty update response.');
   }
 
   const parsed = JSON.parse(rawText) as {
@@ -299,6 +352,17 @@ async function updateWithGemini(
     impact: item.impact,
   }));
 
+  const nextConfirmed = (parsed.confirmedRequirements || []).map((item, idx) => ({
+    id: `req-${idx + 1}-${Date.now()}`,
+    title: item.title,
+    detail: item.detail,
+  }));
+  const existingTitles = new Set(nextConfirmed.map((r) => r.title.trim().toLowerCase()));
+  const preservedPrior = previousBrief.confirmedRequirements.filter(
+    (prevReq) => !existingTitles.has(prevReq.title.trim().toLowerCase()),
+  );
+  const mergedConfirmedRequirements = [...preservedPrior, ...nextConfirmed];
+
   return {
     projectTitle: parsed.projectTitle || previousBrief.projectTitle,
     quotedOriginalRequest:
@@ -308,11 +372,7 @@ async function updateWithGemini(
         : previousBrief.quotedOriginalRequest),
     attachmentName: attachment?.name,
     attachmentMimeType: attachment?.mimeType,
-    confirmedRequirements: (parsed.confirmedRequirements || []).map((item, idx) => ({
-      id: `req-${idx + 1}-${Date.now()}`,
-      title: item.title,
-      detail: item.detail,
-    })),
+    confirmedRequirements: mergedConfirmedRequirements,
     unclearWording: (parsed.unclearWording || []).map((item, idx) => ({
       id: `amb-${idx + 1}-${Date.now()}`,
       phrase: item.phrase,
@@ -490,6 +550,116 @@ async function startServer() {
         code: 'GEMINI_API_ERROR',
         error: message,
       });
+    }
+  });
+
+  app.post('/api/inspect-url', async (req: Request, res: Response) => {
+    const body = req.body as { url?: unknown };
+    const rawUrl = typeof body?.url === 'string' ? body.url.trim() : '';
+
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Please provide a website URL to inspect.' });
+      return;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl.startsWith('http://') || rawUrl.startsWith('https://') ? rawUrl : `https://${rawUrl}`);
+    } catch {
+      res.status(400).json({ error: 'Invalid website URL format.' });
+      return;
+    }
+
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      res.status(400).json({ error: 'Only HTTP and HTTPS URLs can be inspected.' });
+      return;
+    }
+
+    const hostname = parsedUrl.hostname.toLowerCase();
+    const isPrivateHost =
+      hostname === 'localhost' ||
+      hostname === '0.0.0.0' ||
+      hostname === '::1' ||
+      hostname.endsWith('.local') ||
+      hostname.startsWith('127.') ||
+      hostname.startsWith('10.') ||
+      hostname.startsWith('192.168.') ||
+      hostname.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
+
+    if (isPrivateHost) {
+      res.status(400).json({ error: 'Local or private network URLs cannot be fetched by the inspector. Please paste the page HTML or feature text directly.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+
+    try {
+      const response = await fetch(parsedUrl.toString(), {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'BriefReady-Audit-Inspector/1.0',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+        },
+      });
+
+      if (!response.ok) {
+        res.status(502).json({
+          error: `Website returned HTTP ${response.status}. Paste the webpage text or HTML directly below to run the audit.`,
+        });
+        return;
+      }
+
+      const rawHtml = (await response.text()).slice(0, 500_000);
+      const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const descMatch =
+        rawHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ||
+        rawHtml.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["'][^>]*>/i);
+
+      const strippedText = rawHtml
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<(h1|h2|h3|nav|button|a|form|input|label|li|p|footer|header)[^>]*>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n\s*\n+/g, '\n')
+        .trim()
+        .slice(0, 24_000);
+
+      const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+      const metaDescription = descMatch ? descMatch[1].replace(/\s+/g, ' ').trim() : '';
+
+      const combinedSummary = [
+        title ? `Page Title: ${title}` : '',
+        metaDescription ? `Meta Description: ${metaDescription}` : '',
+        strippedText,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      res.json({
+        url: parsedUrl.toString(),
+        title,
+        metaDescription,
+        extractedText: combinedSummary,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Timed out waiting for the target URL.'
+          : 'Could not fetch this URL directly (blocked by CORS/bot protection or offline).';
+      res.status(502).json({
+        error: `${msg} Paste the webpage text, HTML, or feature list directly below to run the audit.`,
+      });
+    } finally {
+      clearTimeout(timer);
     }
   });
 

@@ -6,7 +6,10 @@ import {
   CheckCircle2,
   CircleHelp,
   Copy,
+  Eye,
+  Link2,
   ListChecks,
+  Lock,
   Mail,
   Pencil,
   Plus,
@@ -16,16 +19,21 @@ import {
   X,
 } from 'lucide-react';
 import type { StructuredBrief } from '../types/brief.ts';
+import { ScopeDependencyAuditPanel } from './ScopeDependencyAuditPanel.tsx';
 
 interface BriefOutputProps {
   brief: StructuredBrief;
+  submittedText?: string;
   turnNumber: number;
   turnKind: 'initial' | 'client-update';
   isLatestTurn: boolean;
+  visiblePart?: 'all' | 'part1' | 'part2';
   copiedFull: boolean;
   copiedEmail: boolean;
   onCopyBrief: () => void;
   onCopyClientEmail: () => void;
+  onGenerateSignoffLink: () => void;
+  onPreviewClientView: () => void;
   onReset: () => void;
   onToggleDeliverable: (id: string) => void;
   onUpdateDeliverable: (id: string, text: string) => void;
@@ -38,13 +46,17 @@ interface BriefOutputProps {
 
 export function BriefOutput({
   brief,
+  submittedText,
   turnNumber,
   turnKind,
   isLatestTurn,
+  visiblePart = 'all',
   copiedFull,
   copiedEmail,
   onCopyBrief,
   onCopyClientEmail,
+  onGenerateSignoffLink,
+  onPreviewClientView,
   onReset,
   onToggleDeliverable,
   onUpdateDeliverable,
@@ -128,98 +140,164 @@ export function BriefOutput({
     setNewQuestionText('');
   }
 
+  const showPart1 = visiblePart === 'all' || visiblePart === 'part1';
+  const showPart2 = visiblePart === 'all' || visiblePart === 'part2';
+
   return (
     <section
+      id={isLatestTurn ? 'section-scope-review' : undefined}
       aria-label={`Round ${turnNumber} structured project brief`}
-      className="space-y-6"
+      className="scroll-mt-36 md:scroll-mt-28 lg:scroll-mt-20 space-y-6"
     >
-      {/* Summary & Action Toolbar */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-            <span>ROUND {String(turnNumber).padStart(2, '0')}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {turnNumber >= 3
-                ? 'ALL CONFIRMED · FINAL BRIEF'
-                : turnKind === 'initial'
-                  ? 'INITIAL BRIEF'
-                  : 'UPDATED FROM CLIENT ANSWERS'}
-            </span>
+      {visiblePart === 'part2' && (
+        <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 surface-card">
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+              ROUND {String(turnNumber).padStart(2, '0')} · SLIDE 2 · SCOPE AUDIT &amp; DELIVERABLES
+            </p>
+            <h2 className="font-display text-xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white truncate">
+              {brief.projectTitle}
+            </h2>
           </div>
-          <h2 className="font-display text-2xl font-bold tracking-tight text-slate-950 dark:text-white text-balance">
-            {brief.projectTitle}
-          </h2>
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>
-              Engine: {brief.source === 'gemini' ? 'Gemini AI' : 'Local Scope Parser'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{brief.confirmedRequirements.length} Confirmed</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{brief.unclearWording.length} Ambiguities</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{brief.missingDecisions.length} Scope Gaps</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{brief.deliverables.length} Deliverables</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onCopyBrief}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            {copiedFull ? (
-              <>
-                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Copied Markdown</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Copy Brief to Clipboard</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onCopyClientEmail}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            {copiedEmail ? (
-              <>
-                <Check className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>Copied Email Draft</span>
-              </>
-            ) : (
-              <>
-                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Copy Follow-Up Email</span>
-              </>
-            )}
-          </button>
-
-          {isLatestTurn && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onReset}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              onClick={onGenerateSignoffLink}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Reset Thread</span>
+              <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Generate Client Sign-Off Link</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={onPreviewClientView}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Preview Client View</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Summary & Action Toolbar */}
+      {showPart1 && (
+      <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 sm:p-7 flex flex-col gap-5 surface-card transition-all duration-200">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+              <span>ROUND {String(turnNumber).padStart(2, '0')}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {turnNumber >= 3
+                  ? 'ALL CONFIRMED · FINAL BRIEF'
+                  : turnKind === 'initial'
+                    ? 'INITIAL BRIEF'
+                    : 'UPDATED FROM CLIENT ANSWERS'}
+              </span>
+            </div>
+            <h2 className="font-display text-2xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance">
+              {brief.projectTitle}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span>
+                Engine: {brief.source === 'gemini' ? 'Gemini AI' : 'Local Scope Parser'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{brief.confirmedRequirements.length} Confirmed</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{brief.unclearWording.length} Ambiguities</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{brief.missingDecisions.length} Scope Gaps</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{brief.deliverables.length} Deliverables</span>
+            </div>
+            {brief.clientSignoff && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 pt-0.5">
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Scope Approved &amp; Locked by {brief.clientSignoff.clientName} ·{' '}
+                  {new Date(brief.clientSignoff.lockedAt).toLocaleString()}
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onGenerateSignoffLink}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white shadow-xs hover:shadow-sm transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            >
+              <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Generate Client Sign-Off Link</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onPreviewClientView}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 shadow-2xs text-slate-800 dark:text-slate-100 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Preview Client View</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCopyBrief}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 shadow-2xs text-slate-800 dark:text-slate-100 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            >
+              {copiedFull ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>Copied Markdown</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Copy Brief to Clipboard</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCopyClientEmail}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 shadow-2xs text-slate-800 dark:text-slate-100 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            >
+              {copiedEmail ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span>Copied Email Draft</span>
+                </>
+              ) : (
+                <>
+                  <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Copy Follow-Up Email</span>
+                </>
+              )}
+            </button>
+
+            {isLatestTurn && (
+              <button
+                type="button"
+                onClick={onReset}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Reset Thread</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
+      )}
 
       {/* Revision Changes Summary for Client Update Rounds */}
-      {brief.revisionSummary && (
-        <article className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="font-display text-base font-semibold text-slate-950 dark:text-white">
+      {showPart1 && brief.revisionSummary && (
+        <article className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-3 surface-card transition-all duration-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+            <h3 className="font-display text-base font-semibold tracking-[-0.02em] text-slate-950 dark:text-white">
               What Changed in Round {String(turnNumber).padStart(2, '0')}
             </h3>
             <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -260,12 +338,13 @@ export function BriefOutput({
       )}
 
       {/* Section 01: Quoted Original Request */}
+      {showPart1 && (
       <article
         id={isLatestTurn ? 'section-quote' : undefined}
-        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3"
+        className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-3 surface-card transition-all duration-200"
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <h3 className="font-display text-lg font-semibold text-slate-950 dark:text-white flex items-center gap-2.5">
+          <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
             <Quote className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
             <span>
               {turnKind === 'initial' ? '01. Quoted Original Request' : '01. Quoted Client Update Answers'}
@@ -285,20 +364,22 @@ export function BriefOutput({
             </span>
           </div>
         </div>
-        <blockquote className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-4 text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+        <blockquote className="textarea-inner-shadow rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] p-4 text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
           {brief.quotedOriginalRequest}
         </blockquote>
       </article>
+      )}
 
       {/* Grid for Sections 02 & 03 */}
+      {showPart1 && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Section 02: Confirmed Requirements (Full Green) */}
         <article
           id={isLatestTurn ? 'section-requirements' : undefined}
-          className="rounded-xl border border-emerald-800 dark:border-emerald-700 bg-emerald-700 dark:bg-emerald-900 text-white p-6 flex flex-col gap-4"
+          className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-emerald-800 dark:border-emerald-700 bg-emerald-700 dark:bg-emerald-900 text-white p-6 flex flex-col gap-4 surface-card transition-all duration-200"
         >
           <div className="flex items-center justify-between gap-4 pb-3 border-b border-emerald-600/80 dark:border-emerald-800">
-            <h3 className="font-display text-lg font-semibold text-white flex items-center gap-2.5">
+            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-white flex items-center gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" aria-hidden="true" />
               <span>02. Confirmed Requirements</span>
             </h3>
@@ -323,11 +404,11 @@ export function BriefOutput({
 
         {/* Section 03: Unclear Wording & Ambiguities */}
         <article
-          id="section-ambiguities"
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col gap-4"
+          id={isLatestTurn ? 'section-ambiguities' : undefined}
+          className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 flex flex-col gap-4 surface-card transition-all duration-200"
         >
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="font-display text-lg font-semibold text-slate-950 dark:text-white flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
               <span>03. Unclear Wording &amp; Ambiguities</span>
             </h3>
@@ -341,7 +422,7 @@ export function BriefOutput({
               0 ambiguities remaining — all scope phrasing has been clarified.
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+            <ul className="divide-y divide-[#E5E7EB] dark:divide-[#1E293B]">
               {brief.unclearWording.map((item) => {
                 const isHigh = item.riskLevel === 'High Risk';
                 return (
@@ -371,11 +452,13 @@ export function BriefOutput({
           )}
         </article>
       </div>
+      )}
 
       {/* Section 04: Missing Decisions (Full Gray) */}
+      {showPart1 && (
       <article
-        id="section-missing-decisions"
-        className="rounded-xl border border-slate-700 dark:border-slate-700 bg-slate-600 dark:bg-slate-800 text-white p-6 space-y-4"
+        id={isLatestTurn ? 'section-missing-decisions' : undefined}
+        className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-slate-700 dark:border-slate-700 bg-slate-600 dark:bg-slate-800 text-white p-6 space-y-4 surface-card transition-all duration-200"
       >
         <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-500/80 dark:border-slate-700">
           <h3 className="font-display text-lg font-semibold text-white flex items-center gap-2.5">
@@ -412,16 +495,27 @@ export function BriefOutput({
           </div>
         )}
       </article>
+      )}
+
+      {/* Reference-Grounded Scope & Dependency Audit */}
+      {showPart2 && (
+      <ScopeDependencyAuditPanel
+        brief={brief}
+        submittedText={submittedText}
+        onAddDeliverable={onAddDeliverable}
+      />
+      )}
 
       {/* Grid for Sections 05 & 06 (Interactive Inline Editing) */}
+      {showPart2 && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Section 05: Interactive Deliverables Checklist */}
         <article
-          id="section-deliverables"
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
+          id={isLatestTurn ? 'section-deliverables' : undefined}
+          className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-4 surface-card transition-all duration-200"
         >
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="font-display text-lg font-semibold text-slate-950 dark:text-white flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
               <ListChecks className="w-4 h-4 text-slate-700 dark:text-slate-300 shrink-0" aria-hidden="true" />
               <span>05. Interactive Deliverables Checklist</span>
             </h3>
@@ -434,7 +528,7 @@ export function BriefOutput({
             Click any deliverable text to edit it inline, check off scoped milestones, or add new items.
           </p>
 
-          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+          <ul className="divide-y divide-[#E5E7EB] dark:divide-[#1E293B]">
             {brief.deliverables.map((item) => {
               const isEditing = editingDeliverableId === item.id;
               return (
@@ -444,7 +538,7 @@ export function BriefOutput({
                     checked={item.completed}
                     onChange={() => onToggleDeliverable(item.id)}
                     aria-label={`Mark "${item.text}" as ${item.completed ? 'incomplete' : 'complete'}`}
-                    className="mt-1 h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-blue-600 focus:ring-blue-600 cursor-pointer shrink-0"
+                    className="mt-1 h-4 w-4 rounded border-[#E5E7EB] dark:border-[#1E293B] text-blue-600 focus:ring-blue-600 cursor-pointer transition-colors duration-200 shrink-0"
                   />
 
                   {isEditing ? (
@@ -456,13 +550,13 @@ export function BriefOutput({
                         onKeyDown={(e) => handleDeliverableKeyDown(e, item.id)}
                         autoFocus
                         aria-label="Edit deliverable item"
-                        className="flex-1 rounded-md border border-blue-500 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                        className="flex-1 rounded-lg border border-blue-500 bg-[#FAFAFA] dark:bg-[#0B1222] px-2.5 py-1.5 text-sm text-slate-900 dark:text-slate-100 focus:ring-4 focus:ring-blue-600/12 focus:outline-none transition-all duration-200"
                       />
                       <button
                         type="button"
                         onClick={() => commitDeliverableEdit(item.id)}
                         aria-label="Save deliverable edit"
-                        className="p-1.5 rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors duration-200 cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -470,30 +564,43 @@ export function BriefOutput({
                         type="button"
                         onClick={() => setEditingDeliverableId(null)}
                         aria-label="Cancel deliverable edit"
-                        className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="p-1.5 rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => startEditDeliverable(item.id, item.text)}
-                        className={`flex-1 text-left text-sm leading-relaxed transition-colors cursor-text ${
-                          item.completed
-                            ? 'line-through text-slate-400 dark:text-slate-500'
-                            : 'text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400'
-                        }`}
-                      >
-                        {item.text}
-                      </button>
-                      <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditDeliverable(item.id, item.text)}
+                          className={`w-full text-left text-sm leading-relaxed transition-colors duration-200 cursor-text ${
+                            item.completed
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400'
+                          }`}
+                        >
+                          {item.text}
+                        </button>
+                        {(item.approvedByClient || item.clientComment) && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {item.approvedByClient && (
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                Client Approved
+                              </span>
+                            )}
+                            {item.approvedByClient && item.clientComment ? ' · ' : ''}
+                            {item.clientComment && <span>Note: {item.clientComment}</span>}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity duration-200">
                         <button
                           type="button"
                           onClick={() => startEditDeliverable(item.id, item.text)}
                           aria-label={`Edit "${item.text}"`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -501,7 +608,7 @@ export function BriefOutput({
                           type="button"
                           onClick={() => onDeleteDeliverable(item.id)}
                           aria-label={`Remove "${item.text}"`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -520,12 +627,12 @@ export function BriefOutput({
               onChange={(e) => setNewDeliverableText(e.target.value)}
               placeholder="Add new deliverable item..."
               aria-label="New deliverable item"
-              className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="textarea-inner-shadow flex-1 rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#0F172A] focus:border-blue-600 dark:focus:border-blue-500 focus:ring-4 focus:ring-blue-600/12 dark:focus:ring-blue-500/20 focus:outline-none transition-all duration-200"
             />
             <button
               type="submit"
               disabled={!newDeliverableText.trim()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] disabled:opacity-40 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 shadow-2xs transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Add Item</span>
@@ -535,18 +642,18 @@ export function BriefOutput({
 
         {/* Section 06: Client Questions to Ask */}
         <article
-          id="section-questions"
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
+          id={isLatestTurn ? 'section-questions' : undefined}
+          className="scroll-mt-28 md:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-4 surface-card transition-all duration-200"
         >
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <h3 className="font-display text-lg font-semibold text-slate-950 dark:text-white flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
               <Mail className="w-4 h-4 text-slate-700 dark:text-slate-300 shrink-0" aria-hidden="true" />
               <span>06. Client Questions to Ask</span>
             </h3>
             <button
               type="button"
               onClick={onCopyClientEmail}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer transition-opacity duration-200 hover:opacity-80"
             >
               {copiedEmail ? (
                 <>
@@ -566,7 +673,7 @@ export function BriefOutput({
             Click any question to refine wording inline before pasting into your client email or Slack thread.
           </p>
 
-          <ol className="divide-y divide-slate-100 dark:divide-slate-800">
+          <ol className="divide-y divide-[#E5E7EB] dark:divide-[#1E293B]">
             {brief.clientQuestions.map((item, idx) => {
               const isEditing = editingQuestionId === item.id;
               return (
@@ -584,13 +691,13 @@ export function BriefOutput({
                         onKeyDown={(e) => handleQuestionKeyDown(e, item.id)}
                         autoFocus
                         aria-label="Edit client question"
-                        className="w-full rounded-md border border-blue-500 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                        className="textarea-inner-shadow w-full rounded-lg border border-blue-500 bg-[#FAFAFA] dark:bg-[#0B1222] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:ring-4 focus:ring-blue-600/12 focus:outline-none transition-all duration-200"
                       />
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => commitQuestionEdit(item.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors duration-200 cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Save</span>
@@ -598,7 +705,7 @@ export function BriefOutput({
                         <button
                           type="button"
                           onClick={() => setEditingQuestionId(null)}
-                          className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -609,16 +716,16 @@ export function BriefOutput({
                       <button
                         type="button"
                         onClick={() => startEditQuestion(item.id, item.question)}
-                        className="flex-1 text-left text-sm leading-relaxed text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-text"
+                        className="flex-1 text-left text-sm leading-relaxed text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-200 cursor-text"
                       >
                         {item.question}
                       </button>
-                      <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity duration-200">
                         <button
                           type="button"
                           onClick={() => startEditQuestion(item.id, item.question)}
                           aria-label={`Edit question ${idx + 1}`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -626,7 +733,7 @@ export function BriefOutput({
                           type="button"
                           onClick={() => onDeleteQuestion(item.id)}
                           aria-label={`Remove question ${idx + 1}`}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-200 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -645,12 +752,12 @@ export function BriefOutput({
               onChange={(e) => setNewQuestionText(e.target.value)}
               placeholder="Add follow-up question..."
               aria-label="New client question"
-              className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="textarea-inner-shadow flex-1 rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#0F172A] focus:border-blue-600 dark:focus:border-blue-500 focus:ring-4 focus:ring-blue-600/12 dark:focus:ring-blue-500/20 focus:outline-none transition-all duration-200"
             />
             <button
               type="submit"
               disabled={!newQuestionText.trim()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] disabled:opacity-40 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 shadow-2xs transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Add Question</span>
@@ -658,6 +765,7 @@ export function BriefOutput({
           </form>
         </article>
       </div>
+      )}
     </section>
   );
 }

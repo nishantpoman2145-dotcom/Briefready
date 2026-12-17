@@ -1,4 +1,6 @@
 export type RiskLevel = 'High Risk' | 'Medium Risk';
+export type DependencySeverity = 'Critical' | 'Recommended';
+export type VerificationStatus = 'Verified' | 'Partial' | 'Missing';
 
 export interface ConfirmedRequirement {
   id: string;
@@ -24,6 +26,8 @@ export interface DeliverableItem {
   id: string;
   text: string;
   completed: boolean;
+  approvedByClient?: boolean;
+  clientComment?: string;
 }
 
 export interface ClientQuestionItem {
@@ -45,6 +49,11 @@ export interface RevisionSummary {
   remainingOpenCount: number;
 }
 
+export interface ClientSignoffLock {
+  clientName: string;
+  lockedAt: string;
+}
+
 export interface StructuredBrief {
   projectTitle: string;
   quotedOriginalRequest: string;
@@ -56,8 +65,15 @@ export interface StructuredBrief {
   deliverables: DeliverableItem[];
   clientQuestions: ClientQuestionItem[];
   revisionSummary?: RevisionSummary;
+  clientSignoff?: ClientSignoffLock;
   source: 'gemini' | 'local-parser';
   generatedAt: string;
+}
+
+export interface PostBuildAuditState {
+  targetUrl: string;
+  buildInput: string;
+  manualOverrides: Record<string, VerificationStatus>;
 }
 
 export interface BriefThreadTurn {
@@ -69,6 +85,7 @@ export interface BriefThreadTurn {
   submittedAttachmentMimeType?: string;
   brief: StructuredBrief;
   reviewAcknowledged: boolean;
+  verificationAudit?: PostBuildAuditState;
 }
 
 export interface SampleRequest {
@@ -76,4 +93,43 @@ export interface SampleRequest {
   label: string;
   clientType: string;
   text: string;
+}
+
+export interface ScopeDependencyFinding {
+  id: string;
+  category: string;
+  title: string;
+  severity: DependencySeverity;
+  reason: string;
+  exactQuote: string;
+  deliverableText: string;
+}
+
+export interface SignoffDeliverableItem {
+  id: string;
+  text: string;
+  approved: boolean;
+  comment?: string;
+}
+
+export interface SignoffPayload {
+  v: 1;
+  projectTitle: string;
+  timeline: string;
+  assumptions: string[];
+  confirmedScope: Array<{ title: string; detail: string }>;
+  deliverables: SignoffDeliverableItem[];
+  openQuestions: string[];
+  clientName?: string;
+  lockedAt?: string;
+}
+
+export interface DeliverableAuditResult {
+  deliverableId: string;
+  deliverableText: string;
+  approvedByClient: boolean;
+  status: VerificationStatus;
+  manualOverride?: VerificationStatus;
+  matchedTerms: string[];
+  evidenceSnippet: string;
 }
