@@ -3,7 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import type { StructuredBrief } from './src/types/brief.ts';
 import { parseBriefLocally, updateBriefLocally } from './src/utils/localBriefParser.ts';
 
@@ -21,61 +21,61 @@ function getConfiguredApiKey(): string | null {
 }
 
 const briefResponseSchema = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
     projectTitle: {
-      type: Type.STRING,
+      type: 'string',
       description: 'A concise, professional 3-7 word title summarizing the client project.',
     },
     confirmedRequirements: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Explicit features and requirements directly stated in the client prompt.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          title: { type: Type.STRING },
-          detail: { type: Type.STRING },
+          title: { type: 'string' },
+          detail: { type: 'string' },
         },
         required: ['title', 'detail'],
       },
     },
     unclearWording: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Specific vague or subjective phrases from the prompt and why they introduce scope risk.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          phrase: { type: Type.STRING },
-          riskLevel: { type: Type.STRING, description: 'Either "High Risk" or "Medium Risk"' },
-          explanation: { type: Type.STRING },
+          phrase: { type: 'string' },
+          riskLevel: { type: 'string', description: 'Either "High Risk" or "Medium Risk"' },
+          explanation: { type: 'string' },
         },
         required: ['phrase', 'riskLevel', 'explanation'],
       },
     },
     missingDecisions: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Critical technical, commercial, or operational decisions the client has not made yet.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          topic: { type: Type.STRING },
-          impact: { type: Type.STRING },
+          topic: { type: 'string' },
+          impact: { type: 'string' },
         },
         required: ['topic', 'impact'],
       },
     },
     deliverables: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Concrete, actionable checklist items representing project deliverables.',
       items: {
-        type: Type.STRING,
+        type: 'string',
       },
     },
     clientQuestions: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Polite, specific follow-up questions to send to the client to close scope gaps.',
       items: {
-        type: Type.STRING,
+        type: 'string',
       },
     },
   },
@@ -103,8 +103,50 @@ interface ServerAttachmentInput {
   dataBase64: string;
 }
 
-const GEMINI_MODEL_CANDIDATES = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
-const GEMINI_REQUEST_TIMEOUT_MS = 6500;
+const GEMINI_HYDROGEN_TIMEOUT_MS = 5000;
+const GEMINI_LITE_TIMEOUT_MS = 20000;
+const HYDROGEN_COOLDOWN_MS = 5 * 60 * 1000;
+let hydrogenCooldownUntil = 0;
+
+function getOrderedGeminiCandidates(): Array<{ model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite'; timeoutMs: number }> {
+  const now = Date.now();
+  if (now < hydrogenCooldownUntil) {
+    return [
+      { model: 'gemini-3.5-flash-lite', timeoutMs: GEMINI_LITE_TIMEOUT_MS },
+      { model: 'gemini-4-hydrogen', timeoutMs: GEMINI_HYDROGEN_TIMEOUT_MS },
+    ];
+  }
+  return [
+    { model: 'gemini-4-hydrogen', timeoutMs: GEMINI_HYDROGEN_TIMEOUT_MS },
+    { model: 'gemini-3.5-flash-lite', timeoutMs: GEMINI_LITE_TIMEOUT_MS },
+  ];
+}
+
+type InteractionContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime_type: string; data: string }
+  | { type: 'document'; mime_type: string; data: string };
+
+function buildAttachmentBlock(attachment: ServerAttachmentInput): InteractionContentBlock {
+  if (attachment.mimeType === 'application/pdf') {
+    return {
+      type: 'document',
+      mime_type: attachment.mimeType,
+      data: attachment.dataBase64,
+    };
+  }
+  return {
+    type: 'image',
+    mime_type: attachment.mimeType,
+    data: attachment.dataBase64,
+  };
+}
+
+function stripJsonCodeFence(text: string): string {
+  const trimmed = text.trim();
+  const fencedMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fencedMatch ? fencedMatch[1].trim() : trimmed;
+}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -134,49 +176,52 @@ async function analyzeWithGemini(
     },
   });
 
-  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  const inputBlocks: InteractionContentBlock[] = [];
 
   if (attachment) {
-    parts.push({
-      inlineData: {
-        mimeType: attachment.mimeType,
-        data: attachment.dataBase64,
-      },
-    });
+    inputBlocks.push(buildAttachmentBlock(attachment));
   }
 
   const promptText = requestText
     ? `Analyze the following raw client project request${attachment ? ` and the attached ${attachment.mimeType === 'application/pdf' ? 'PDF document' : 'image'} (${attachment.name})` : ''} and convert it into a structured agency project brief:\n\n"""\n${requestText}\n"""`
     : `Analyze the attached client ${attachment?.mimeType === 'application/pdf' ? 'PDF document' : 'image'} (${attachment?.name ?? 'attachment'}) and convert its requirements, ambiguities, and open questions into a structured agency project brief.`;
 
-  parts.push({ text: promptText });
+  inputBlocks.push({ type: 'text', text: promptText });
 
   let rawText = '';
   let lastError: unknown = null;
 
-  for (const model of GEMINI_MODEL_CANDIDATES) {
+  for (const { model, timeoutMs } of getOrderedGeminiCandidates()) {
     try {
-      const response = await withTimeout(
-        ai.models.generateContent({
+      const interaction = await withTimeout(
+        ai.interactions.create({
           model,
-          contents: { parts },
-          config: {
-            systemInstruction:
-              'You are a senior digital agency technical producer and solutions architect. Analyze vague client requests (and any attached screenshot, wireframe image, or PDF brief) with crisp, pragmatic clarity. Quote exact ambiguous phrases or unclear visual/document requirements, surface concrete missing business and technical decisions, produce an actionable deliverables checklist (5-7 items), and write direct, client-ready follow-up questions (4-6 items). Avoid fluff or generic filler.',
-            responseMimeType: 'application/json',
-            responseSchema: briefResponseSchema,
+          input: inputBlocks,
+          system_instruction:
+            'You are a senior digital agency technical producer and solutions architect. Analyze vague client requests (and any attached screenshot, wireframe image, or PDF brief) with crisp, pragmatic clarity. Quote exact ambiguous phrases or unclear visual/document requirements, surface concrete missing business and technical decisions, produce an actionable deliverables checklist (5-7 items), and write direct, client-ready follow-up questions (4-6 items). Avoid fluff or generic filler.',
+          ...(model === 'gemini-4-hydrogen'
+            ? { generation_config: { thinking_level: 'low' as const } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: briefResponseSchema,
           },
+          store: false,
         }),
-        GEMINI_REQUEST_TIMEOUT_MS,
+        timeoutMs,
         `Gemini ${model}`,
       );
-      const candidateText = response.text?.trim();
+      const candidateText = interaction.output_text?.trim();
       if (candidateText) {
-        rawText = candidateText;
+        rawText = stripJsonCodeFence(candidateText);
         break;
       }
       lastError = new Error(`Gemini (${model}) returned an empty response.`);
     } catch (err) {
+      if (model === 'gemini-4-hydrogen') {
+        hydrogenCooldownUntil = Date.now() + HYDROGEN_COOLDOWN_MS;
+      }
       lastError = err;
     }
   }
@@ -195,7 +240,10 @@ async function analyzeWithGemini(
   };
 
   return {
-    projectTitle: parsed.projectTitle || 'Structured Project Brief',
+    projectTitle:
+      typeof parsed.projectTitle === 'string' && parsed.projectTitle.trim()
+        ? parsed.projectTitle.trim()
+        : 'Structured Project Brief',
     quotedOriginalRequest:
       requestText ||
       (attachment
@@ -203,50 +251,66 @@ async function analyzeWithGemini(
         : ''),
     attachmentName: attachment?.name,
     attachmentMimeType: attachment?.mimeType,
-    confirmedRequirements: (parsed.confirmedRequirements || []).map((item, idx) => ({
-      id: `req-${idx + 1}`,
-      title: item.title,
-      detail: item.detail,
-    })),
-    unclearWording: (parsed.unclearWording || []).map((item, idx) => ({
-      id: `amb-${idx + 1}`,
-      phrase: item.phrase,
-      riskLevel: item.riskLevel === 'Medium Risk' ? 'Medium Risk' : 'High Risk',
-      explanation: item.explanation,
-    })),
-    missingDecisions: (parsed.missingDecisions || []).map((item, idx) => ({
-      id: `dec-${idx + 1}`,
-      topic: item.topic,
-      status: 'Needs Decision',
-      impact: item.impact,
-    })),
-    deliverables: (parsed.deliverables || []).map((text, idx) => ({
-      id: `del-${idx + 1}`,
-      text,
-      completed: false,
-    })),
-    clientQuestions: (parsed.clientQuestions || []).map((question, idx) => ({
-      id: `q-${idx + 1}`,
-      question,
-    })),
+    confirmedRequirements: (Array.isArray(parsed.confirmedRequirements)
+      ? parsed.confirmedRequirements
+      : []
+    )
+      .filter((item) => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: `req-${idx + 1}`,
+        title:
+          typeof item.title === 'string' && item.title.trim()
+            ? item.title.trim()
+            : `Requirement ${idx + 1}`,
+        detail: typeof item.detail === 'string' ? item.detail.trim() : '',
+      })),
+    unclearWording: (Array.isArray(parsed.unclearWording) ? parsed.unclearWording : [])
+      .filter((item) => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: `amb-${idx + 1}`,
+        phrase: typeof item.phrase === 'string' ? item.phrase.trim() : 'Unclear requirement',
+        riskLevel: item.riskLevel === 'Medium Risk' ? 'Medium Risk' : 'High Risk',
+        explanation: typeof item.explanation === 'string' ? item.explanation.trim() : '',
+      })),
+    missingDecisions: (Array.isArray(parsed.missingDecisions) ? parsed.missingDecisions : [])
+      .filter((item) => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: `dec-${idx + 1}`,
+        topic: typeof item.topic === 'string' ? item.topic.trim() : 'Open Decision',
+        status: 'Needs Decision',
+        impact: typeof item.impact === 'string' ? item.impact.trim() : '',
+      })),
+    deliverables: (Array.isArray(parsed.deliverables) ? parsed.deliverables : [])
+      .filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
+      .map((text, idx) => ({
+        id: `del-${idx + 1}`,
+        text: text.trim(),
+        completed: false,
+      })),
+    clientQuestions: (Array.isArray(parsed.clientQuestions) ? parsed.clientQuestions : [])
+      .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+      .map((question, idx) => ({
+        id: `q-${idx + 1}`,
+        question: question.trim(),
+      })),
     source: 'gemini',
     generatedAt: new Date().toISOString(),
   };
 }
 
 const updateBriefResponseSchema = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
     ...briefResponseSchema.properties,
     resolvedDecisions: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Short bullet list of missing decisions or ambiguities resolved by this client reply.',
-      items: { type: Type.STRING },
+      items: { type: 'string' },
     },
     newlyConfirmed: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Short labels of newly confirmed requirements introduced in this update.',
-      items: { type: Type.STRING },
+      items: { type: 'string' },
     },
   },
   required: [...briefResponseSchema.required, 'resolvedDecisions', 'newlyConfirmed'],
@@ -269,14 +333,9 @@ async function updateWithGemini(
   });
 
   const isFinalRound = roundNumber >= 3;
-  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  const inputBlocks: InteractionContentBlock[] = [];
   if (attachment) {
-    parts.push({
-      inlineData: {
-        mimeType: attachment.mimeType,
-        data: attachment.dataBase64,
-      },
-    });
+    inputBlocks.push(buildAttachmentBlock(attachment));
   }
 
   const contextSummary = JSON.stringify(
@@ -296,36 +355,45 @@ async function updateWithGemini(
     ? ' This is ROUND 3 (FINAL CONFIRMATION ROUND): finalize and confirm ALL remaining scope decisions and clarifications into Confirmed Requirements so missingDecisions and unclearWording are empty arrays ([]) and the project brief is 100% confirmed.'
     : '';
 
-  parts.push({
+  inputBlocks.push({
+    type: 'text',
     text: `Here is the PREVIOUS structured brief:\n${contextSummary}\n\nHere are the CLIENT'S UPDATED ANSWERS${attachment ? ` (along with attached ${attachment.mimeType === 'application/pdf' ? 'PDF' : 'image'} "${attachment.name}")` : ''}:\n"""\n${answersText || 'See attached file.'}\n"""\n\nUpdate the brief cleanly: keep earlier confirmed requirements, extract complete sentence or paragraph details following any matched keyword/header (do not truncate at newlines or greetings), promote resolved missing decisions/clarifications into Confirmed Requirements, remove resolved items from Missing Decisions and Unclear Wording (specifically resolving "Unspecified Acceptance Criteria" if the client addresses acceptance criteria, success criteria, definition of done, or out of scope), refine the Deliverables Checklist, and leave only remaining unanswered Client Questions.${finalRoundDirective}`,
   });
 
   let rawText = '';
   let lastError: unknown = null;
 
-  for (const model of GEMINI_MODEL_CANDIDATES) {
+  for (const { model, timeoutMs } of getOrderedGeminiCandidates()) {
     try {
-      const response = await withTimeout(
-        ai.models.generateContent({
+      const interaction = await withTimeout(
+        ai.interactions.create({
           model,
-          contents: { parts },
-          config: {
-            systemInstruction:
-              'You are a senior digital agency technical producer updating a living project brief after receiving client follow-up answers. Never lose previously confirmed requirements unless contradicted by the client. Accurately move resolved gaps into Confirmed Requirements and produce an updated deliverables checklist and remaining follow-up questions.',
-            responseMimeType: 'application/json',
-            responseSchema: updateBriefResponseSchema,
+          input: inputBlocks,
+          system_instruction:
+            'You are a senior digital agency technical producer updating a living project brief after receiving client follow-up answers. Never lose previously confirmed requirements unless contradicted by the client. Accurately move resolved gaps into Confirmed Requirements and produce an updated deliverables checklist and remaining follow-up questions.',
+          ...(model === 'gemini-4-hydrogen'
+            ? { generation_config: { thinking_level: 'low' as const } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: updateBriefResponseSchema,
           },
+          store: false,
         }),
-        GEMINI_REQUEST_TIMEOUT_MS,
+        timeoutMs,
         `Gemini ${model}`,
       );
-      const candidateText = response.text?.trim();
+      const candidateText = interaction.output_text?.trim();
       if (candidateText) {
-        rawText = candidateText;
+        rawText = stripJsonCodeFence(candidateText);
         break;
       }
       lastError = new Error(`Gemini (${model}) returned an empty update response.`);
     } catch (err) {
+      if (model === 'gemini-4-hydrogen') {
+        hydrogenCooldownUntil = Date.now() + HYDROGEN_COOLDOWN_MS;
+      }
       lastError = err;
     }
   }
@@ -345,26 +413,50 @@ async function updateWithGemini(
     newlyConfirmed: string[];
   };
 
-  const missingDecisions = (parsed.missingDecisions || []).map((item, idx) => ({
-    id: `dec-${idx + 1}-${Date.now()}`,
-    topic: item.topic,
-    status: 'Needs Decision' as const,
-    impact: item.impact,
-  }));
+  const missingDecisions = (Array.isArray(parsed.missingDecisions) ? parsed.missingDecisions : [])
+    .filter((item) => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: `dec-${idx + 1}-${Date.now()}`,
+      topic: typeof item.topic === 'string' ? item.topic.trim() : 'Open Decision',
+      status: 'Needs Decision' as const,
+      impact: typeof item.impact === 'string' ? item.impact.trim() : '',
+    }));
 
-  const nextConfirmed = (parsed.confirmedRequirements || []).map((item, idx) => ({
-    id: `req-${idx + 1}-${Date.now()}`,
-    title: item.title,
-    detail: item.detail,
-  }));
+  const nextConfirmed = (Array.isArray(parsed.confirmedRequirements)
+    ? parsed.confirmedRequirements
+    : []
+  )
+    .filter((item) => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: `req-${idx + 1}-${Date.now()}`,
+      title:
+        typeof item.title === 'string' && item.title.trim()
+          ? item.title.trim()
+          : `Requirement ${idx + 1}`,
+      detail: typeof item.detail === 'string' ? item.detail.trim() : '',
+    }));
+
   const existingTitles = new Set(nextConfirmed.map((r) => r.title.trim().toLowerCase()));
-  const preservedPrior = previousBrief.confirmedRequirements.filter(
+  const priorConfirmed = Array.isArray(previousBrief.confirmedRequirements)
+    ? previousBrief.confirmedRequirements.filter(
+        (prevReq) =>
+          Boolean(prevReq && typeof prevReq === 'object' && typeof prevReq.title === 'string'),
+      )
+    : [];
+  const preservedPrior = priorConfirmed.filter(
     (prevReq) => !existingTitles.has(prevReq.title.trim().toLowerCase()),
   );
   const mergedConfirmedRequirements = [...preservedPrior, ...nextConfirmed];
 
+  const priorDeliverables = Array.isArray(previousBrief.deliverables)
+    ? previousBrief.deliverables
+    : [];
+
   return {
-    projectTitle: parsed.projectTitle || previousBrief.projectTitle,
+    projectTitle:
+      typeof parsed.projectTitle === 'string' && parsed.projectTitle.trim()
+        ? parsed.projectTitle.trim()
+        : previousBrief.projectTitle,
     quotedOriginalRequest:
       answersText ||
       (attachment
@@ -373,30 +465,41 @@ async function updateWithGemini(
     attachmentName: attachment?.name,
     attachmentMimeType: attachment?.mimeType,
     confirmedRequirements: mergedConfirmedRequirements,
-    unclearWording: (parsed.unclearWording || []).map((item, idx) => ({
-      id: `amb-${idx + 1}-${Date.now()}`,
-      phrase: item.phrase,
-      riskLevel: item.riskLevel === 'Medium Risk' ? 'Medium Risk' : 'High Risk',
-      explanation: item.explanation,
-    })),
+    unclearWording: (Array.isArray(parsed.unclearWording) ? parsed.unclearWording : [])
+      .filter((item) => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: `amb-${idx + 1}-${Date.now()}`,
+        phrase: typeof item.phrase === 'string' ? item.phrase.trim() : 'Unclear requirement',
+        riskLevel: item.riskLevel === 'Medium Risk' ? 'Medium Risk' : 'High Risk',
+        explanation: typeof item.explanation === 'string' ? item.explanation.trim() : '',
+      })),
     missingDecisions,
-    deliverables: (parsed.deliverables || []).map((text, idx) => {
-      const priorMatch = previousBrief.deliverables.find(
-        (d) => d.text.toLowerCase() === text.toLowerCase(),
-      );
-      return {
-        id: `del-${idx + 1}-${Date.now()}`,
-        text,
-        completed: priorMatch ? priorMatch.completed : false,
-      };
-    }),
-    clientQuestions: (parsed.clientQuestions || []).map((question, idx) => ({
-      id: `q-${idx + 1}-${Date.now()}`,
-      question,
-    })),
+    deliverables: (Array.isArray(parsed.deliverables) ? parsed.deliverables : [])
+      .filter((text): text is string => typeof text === 'string' && text.trim().length > 0)
+      .map((text, idx) => {
+        const cleanText = text.trim();
+        const priorMatch = priorDeliverables.find(
+          (d) => typeof d.text === 'string' && d.text.toLowerCase() === cleanText.toLowerCase(),
+        );
+        return {
+          id: `del-${idx + 1}-${Date.now()}`,
+          text: cleanText,
+          completed: priorMatch ? priorMatch.completed : false,
+        };
+      }),
+    clientQuestions: (Array.isArray(parsed.clientQuestions) ? parsed.clientQuestions : [])
+      .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+      .map((question, idx) => ({
+        id: `q-${idx + 1}-${Date.now()}`,
+        question: question.trim(),
+      })),
     revisionSummary: {
-      resolvedDecisions: parsed.resolvedDecisions || [],
-      newlyConfirmed: parsed.newlyConfirmed || [],
+      resolvedDecisions: Array.isArray(parsed.resolvedDecisions)
+        ? parsed.resolvedDecisions.filter((s): s is string => typeof s === 'string')
+        : [],
+      newlyConfirmed: Array.isArray(parsed.newlyConfirmed)
+        ? parsed.newlyConfirmed.filter((s): s is string => typeof s === 'string')
+        : [],
       remainingOpenCount: missingDecisions.length,
     },
     source: 'gemini',
@@ -470,7 +573,7 @@ async function startServer() {
       res.json({ brief });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to analyze brief with Gemini API.';
-      console.error('Gemini API error:', err);
+      console.warn('Gemini API fallback notice:', message);
       res.status(502).json({
         code: 'GEMINI_API_ERROR',
         error: message,
@@ -545,7 +648,7 @@ async function startServer() {
       res.json({ brief });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to update brief with Gemini API.';
-      console.error('Gemini API update error:', err);
+      console.warn('Gemini API update fallback notice:', message);
       res.status(502).json({
         code: 'GEMINI_API_ERROR',
         error: message,

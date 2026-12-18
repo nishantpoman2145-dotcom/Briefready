@@ -66,6 +66,7 @@ export interface StructuredBrief {
   clientQuestions: ClientQuestionItem[];
   revisionSummary?: RevisionSummary;
   clientSignoff?: ClientSignoffLock;
+  clientQuestionAnswers?: Array<{ question: string; answer: string }>;
   source: 'gemini' | 'local-parser';
   generatedAt: string;
 }
@@ -98,6 +99,7 @@ export interface SampleRequest {
 export interface ScopeDependencyFinding {
   id: string;
   category: string;
+  findingKind?: 'Dependency' | 'Scope Conflict' | 'Delivery Constraint';
   title: string;
   severity: DependencySeverity;
   reason: string;
@@ -120,6 +122,7 @@ export interface SignoffPayload {
   confirmedScope: Array<{ title: string; detail: string }>;
   deliverables: SignoffDeliverableItem[];
   openQuestions: string[];
+  questionAnswers?: string[];
   clientName?: string;
   lockedAt?: string;
 }

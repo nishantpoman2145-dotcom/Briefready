@@ -52,7 +52,18 @@ export function ClientAnswerModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setAnswersText('');
+      setLocalError(null);
+      setIsDragging(false);
+      setAttachment((prev) => {
+        if (prev?.previewUrl) {
+          URL.revokeObjectURL(prev.previewUrl);
+        }
+        return null;
+      });
+      return;
+    }
     function handleKeyDown(e: globalThis.KeyboardEvent) {
       if (e.key === 'Escape' && !isSubmitting) {
         onClose();

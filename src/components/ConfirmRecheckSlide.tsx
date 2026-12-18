@@ -32,6 +32,10 @@ interface ConfirmRecheckSlideProps {
   copiedFull: boolean;
   isLatestTurn: boolean;
   visibleSlide?: 'all' | 'recheck-part1' | 'recheck-part2' | 'image-part1' | 'image-part2';
+  stepChecks?: { confirm: boolean; missing: boolean; recheck: boolean };
+  onStepChecksChange?: (next: { confirm: boolean; missing: boolean; recheck: boolean }) => void;
+  emailDraft?: { subject: string; body: string; isCustomized: boolean };
+  onEmailDraftChange?: (next: { subject: string; body: string; isCustomized: boolean }) => void;
 }
 
 export function ConfirmRecheckSlide({
@@ -47,28 +51,60 @@ export function ConfirmRecheckSlide({
   copiedFull,
   isLatestTurn,
   visibleSlide = 'all',
+  stepChecks,
+  onStepChecksChange,
+  emailDraft,
+  onEmailDraftChange,
 }: ConfirmRecheckSlideProps) {
-  const [checkedConfirm, setCheckedConfirm] = useState(false);
-  const [checkedMissing, setCheckedMissing] = useState(false);
-  const [checkedRecheck, setCheckedRecheck] = useState(false);
+  const [localStepChecks, setLocalStepChecks] = useState({
+    confirm: false,
+    missing: false,
+    recheck: false,
+  });
   const [copiedImage, setCopiedImage] = useState(false);
 
   const generatedEmail = useMemo(() => {
     return formatFormalClientEmail(brief, turnNumber);
   }, [brief, turnNumber]);
 
-  const [emailSubject, setEmailSubject] = useState(generatedEmail.subject);
-  const [emailBody, setEmailBody] = useState(generatedEmail.body);
-  const [isEmailCustomized, setIsEmailCustomized] = useState(false);
+  const [localEmailDraft, setLocalEmailDraft] = useState({
+    subject: generatedEmail.subject,
+    body: generatedEmail.body,
+    isCustomized: false,
+  });
   const [copiedFormalEmail, setCopiedFormalEmail] = useState(false);
   const [copiedBodyOnly, setCopiedBodyOnly] = useState(false);
 
+  const activeStepChecks = stepChecks ?? localStepChecks;
+  const checkedConfirm = activeStepChecks.confirm;
+  const checkedMissing = activeStepChecks.missing;
+  const checkedRecheck = activeStepChecks.recheck;
+
+  function updateStepCheck(key: 'confirm' | 'missing' | 'recheck') {
+    const next = { ...activeStepChecks, [key]: !activeStepChecks[key] };
+    if (!stepChecks) setLocalStepChecks(next);
+    onStepChecksChange?.(next);
+  }
+
+  const activeEmailDraft = emailDraft ?? localEmailDraft;
+  const emailSubject = activeEmailDraft.isCustomized ? activeEmailDraft.subject : generatedEmail.subject;
+  const emailBody = activeEmailDraft.isCustomized ? activeEmailDraft.body : generatedEmail.body;
+  const isEmailCustomized = activeEmailDraft.isCustomized;
+
+  function updateEmailDraft(next: { subject: string; body: string; isCustomized: boolean }) {
+    if (!emailDraft) setLocalEmailDraft(next);
+    onEmailDraftChange?.(next);
+  }
+
   useEffect(() => {
-    if (!isEmailCustomized) {
-      setEmailSubject(generatedEmail.subject);
-      setEmailBody(generatedEmail.body);
+    if (!emailDraft && !localEmailDraft.isCustomized) {
+      setLocalEmailDraft({
+        subject: generatedEmail.subject,
+        body: generatedEmail.body,
+        isCustomized: false,
+      });
     }
-  }, [generatedEmail, isEmailCustomized]);
+  }, [generatedEmail, emailDraft, localEmailDraft.isCustomized]);
 
   const isAllConfirmedRound = turnNumber >= 3;
 
@@ -123,9 +159,11 @@ export function ConfirmRecheckSlide({
   }
 
   function handleResetEmailDraft() {
-    setEmailSubject(generatedEmail.subject);
-    setEmailBody(generatedEmail.body);
-    setIsEmailCustomized(false);
+    updateEmailDraft({
+      subject: generatedEmail.subject,
+      body: generatedEmail.body,
+      isCustomized: false,
+    });
   }
 
   const formalEmailCard = (
@@ -221,8 +259,11 @@ export function ConfirmRecheckSlide({
             type="text"
             value={emailSubject}
             onChange={(e) => {
-              setEmailSubject(e.target.value);
-              setIsEmailCustomized(true);
+              updateEmailDraft({
+                subject: e.target.value,
+                body: emailBody,
+                isCustomized: true,
+              });
             }}
             className="textarea-inner-shadow w-full rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3.5 py-2 text-sm font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-[#0F172A] focus:border-blue-600 dark:focus:border-blue-500 focus:ring-4 focus:ring-blue-600/12 dark:focus:ring-blue-500/20 focus:outline-none transition-all duration-200"
           />
@@ -240,8 +281,11 @@ export function ConfirmRecheckSlide({
             rows={11}
             value={emailBody}
             onChange={(e) => {
-              setEmailBody(e.target.value);
-              setIsEmailCustomized(true);
+              updateEmailDraft({
+                subject: emailSubject,
+                body: e.target.value,
+                isCustomized: true,
+              });
             }}
             className="textarea-inner-shadow w-full rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3.5 py-3 text-sm leading-relaxed text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-[#0F172A] focus:border-blue-600 dark:focus:border-blue-500 focus:ring-4 focus:ring-blue-600/12 dark:focus:ring-blue-500/20 focus:outline-none transition-all duration-200 resize-y"
           />
@@ -528,7 +572,7 @@ export function ConfirmRecheckSlide({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <button
             type="button"
-            onClick={() => setCheckedConfirm((v) => !v)}
+            onClick={() => updateStepCheck('confirm')}
             className="text-left rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white/80 dark:bg-[#0B1222]/80 p-4 space-y-2 hover:border-emerald-600 dark:hover:border-emerald-500 hover:bg-white dark:hover:bg-[#0F172A] transition-all duration-200 cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -551,7 +595,7 @@ export function ConfirmRecheckSlide({
 
           <button
             type="button"
-            onClick={() => setCheckedMissing((v) => !v)}
+            onClick={() => updateStepCheck('missing')}
             className="text-left rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white/80 dark:bg-[#0B1222]/80 p-4 space-y-2 hover:border-slate-500 dark:hover:border-slate-500 hover:bg-white dark:hover:bg-[#0F172A] transition-all duration-200 cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
@@ -574,7 +618,7 @@ export function ConfirmRecheckSlide({
 
           <button
             type="button"
-            onClick={() => setCheckedRecheck((v) => !v)}
+            onClick={() => updateStepCheck('recheck')}
             className="text-left rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white/80 dark:bg-[#0B1222]/80 p-4 space-y-2 hover:border-blue-600 dark:hover:border-blue-500 hover:bg-white dark:hover:bg-[#0F172A] transition-all duration-200 cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">

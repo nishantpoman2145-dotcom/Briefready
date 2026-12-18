@@ -53,6 +53,10 @@ export function buildSignoffPayloadFromBrief(brief: StructuredBrief): SignoffPay
       comment: d.clientComment,
     })),
     openQuestions: brief.clientQuestions.map((q) => q.question),
+    questionAnswers: brief.clientQuestions.map(
+      (q) =>
+        brief.clientQuestionAnswers?.find((entry) => entry.question === q.question)?.answer ?? '',
+    ),
     clientName: brief.clientSignoff?.clientName,
     lockedAt: brief.clientSignoff?.lockedAt,
   };
@@ -121,6 +125,13 @@ export function decodeSignoffPayload(encoded: string): SignoffPayload | null {
       ? parsed.openQuestions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
       : [];
 
+    const safeQuestionAnswers = Array.isArray(parsed.questionAnswers)
+      ? safeOpenQuestions.map((_, idx) => {
+          const rawAns = parsed.questionAnswers?.[idx];
+          return typeof rawAns === 'string' ? rawAns.slice(0, 1000) : '';
+        })
+      : undefined;
+
     const safeLockedAt =
       typeof parsed.lockedAt === 'string' && !Number.isNaN(Date.parse(parsed.lockedAt))
         ? parsed.lockedAt
@@ -134,6 +145,7 @@ export function decodeSignoffPayload(encoded: string): SignoffPayload | null {
       confirmedScope: safeConfirmedScope,
       deliverables: safeDeliverables,
       openQuestions: safeOpenQuestions,
+      questionAnswers: safeQuestionAnswers,
       clientName:
         typeof parsed.clientName === 'string' && parsed.clientName.trim()
           ? parsed.clientName.trim().slice(0, 120)

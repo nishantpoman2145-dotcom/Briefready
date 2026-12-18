@@ -195,9 +195,92 @@ export function isDeliverableAlreadyInScope(
   });
 }
 
+interface ScopeDomainRule {
+  id: string;
+  label: string;
+  pattern: RegExp;
+  deliverableText: string;
+}
+
+const SCOPE_SHIFT_DOMAINS: ScopeDomainRule[] = [
+  {
+    id: 'shift-payments',
+    label: 'Online Payments / Subscriptions',
+    pattern: /\b(payment|payments|stripe|paypal|razorpay|checkout|billing|subscription)\b/i,
+    deliverableText: 'Approve change-order scope & gateway setup for newly requested payments',
+  },
+  {
+    id: 'shift-auth',
+    label: 'User Accounts & Role Permissions',
+    pattern: /\b(user accounts?|login|sign[- ]?up|auth\w*|rbac|admin portal|member portal)\b/i,
+    deliverableText: 'Approve change-order scope for user authentication and role permissions',
+  },
+  {
+    id: 'shift-booking',
+    label: 'Booking & Calendar Scheduling',
+    pattern: /\b(book\w*|appointment\w*|schedul\w*|calendar sync|reservation\w*)\b/i,
+    deliverableText: 'Approve change-order scope for calendar scheduling and conflict checks',
+  },
+  {
+    id: 'shift-mobile',
+    label: 'Native Mobile App / Cross-Platform Build',
+    pattern: /\b(mobile app|ios app|android app|react native|flutter|app store|play store)\b/i,
+    deliverableText: 'Separate mobile app deliverable into Phase 2 or approved change order',
+  },
+  {
+    id: 'shift-multilang',
+    label: 'Multi-Language / Localization (i18n)',
+    pattern: /\b(multi[- ]?language|multilingual|localization|i18n|translate|spanish|french|arabic|hindi)\b/i,
+    deliverableText: 'Confirm translation workflow and i18n routing scope boundary',
+  },
+  {
+    id: 'shift-ai',
+    label: 'AI / Chatbot Automation',
+    pattern: /\b(ai[- ]?powered|chatbot|llm|gpt|gemini|recommendations engine|semantic search)\b/i,
+    deliverableText: 'Bound AI feature behavior, token budget, and evaluation criteria in change order',
+  },
+  {
+    id: 'shift-crm',
+    label: 'External CRM / ERP Sync',
+    pattern: /\b(salesforce|hubspot|erp|sap|netsuite|crm sync|webhook sync)\b/i,
+    deliverableText: 'Scope external CRM/ERP API integration and sandbox credentials',
+  },
+];
+
+interface ContradictionRule {
+  id: string;
+  title: string;
+  patternA: RegExp;
+  patternB: RegExp;
+  reason: string;
+  deliverableText: string;
+}
+
+const CONTRADICTION_RULES: ContradictionRule[] = [
+  {
+    id: 'conflict-static-vs-dynamic',
+    title: 'Static / No-Backend Constraint Conflicts With Dynamic Features',
+    patternA: /\b(static site|no backend|no database|brochure site|html only)\b/i,
+    patternB: /\b(user accounts?|login|auth\w*|payment|checkout|dashboard|database|booking)\b/i,
+    reason:
+      'Client requested a static or backend-free build alongside dynamic features (auth, payments, booking, or accounts) that require server-side state and APIs.',
+    deliverableText: 'Resolve static vs. server-backed architecture boundary before kickoff',
+  },
+  {
+    id: 'conflict-out-of-scope-reintroduced',
+    title: 'Previously Deferred / Out-of-Scope Item Re-Requested',
+    patternA: /\b(out[- ]of[- ]scope|phase 2|later phase|exclude|without)\b/i,
+    patternB: /\b(also include|actually add|need it for launch|must have in v1|include now)\b/i,
+    reason:
+      'Follow-up wording pulls deferred or out-of-scope items back into Version 1 launch scope, impacting fixed timeline and milestone pricing.',
+    deliverableText: 'Confirm Phase 1 vs. Phase 2 scope boundary sign-off with client',
+  },
+];
+
 export function analyzeScopeDependencies(
   brief: StructuredBrief,
   rawSubmissionText?: string,
+  baselineBrief?: StructuredBrief,
 ): ScopeDependencyFinding[] {
   const groundedClientText = [
     rawSubmissionText ?? '',
@@ -219,6 +302,102 @@ export function analyzeScopeDependencies(
 
   const findings: ScopeDependencyFinding[] = [];
 
+  // 1. Flag shifting/new client requests in follow-up rounds vs. Round 1 baseline scope
+  if (baselineBrief) {
+    const baselineCorpus = [
+      baselineBrief.quotedOriginalRequest ?? '',
+      ...baselineBrief.confirmedRequirements.map((r) => `${r.title} ${r.detail}`),
+      ...baselineBrief.deliverables.map((d) => d.text),
+    ]
+      .join('\n')
+      .toLowerCase();
+
+    for (const domain of SCOPE_SHIFT_DOMAINS) {
+      const requestedNow = domain.pattern.test(groundedClientText);
+      const existedInBaseline = domain.pattern.test(baselineCorpus);
+      if (requestedNow && !existedInBaseline) {
+        findings.push({
+          id: domain.id,
+          category: 'Scope Boundary Conflict',
+          findingKind: 'Scope Conflict',
+          title: `New / Shifting Request Outside Round 1 Scope: ${domain.label}`,
+          severity: 'Critical',
+          reason:
+            'This capability was not part of the Round 1 baseline request. Adding it mid-stream alters architecture, QA effort, and delivery dates unless approved as a formal scope addition.',
+          exactQuote: extractExactClientQuote(groundedClientText, domain.pattern),
+          deliverableText: domain.deliverableText,
+        });
+      }
+    }
+
+    // Flag timeline compression in follow-up rounds
+    const round1HadRelaxedSchedule =
+      /\b(\d+\s*months?|q[2-4]|flexible|phase 2|6\+?\s*weeks?|8\s*weeks?)\b/i.test(baselineCorpus);
+    const followUpTightensDeadline =
+      /\b(asap|urgent|sooner|earlier|this week|next week|within \d+ days?|cut timeline)\b/i.test(
+        groundedClientText,
+      );
+    if (round1HadRelaxedSchedule && followUpTightensDeadline) {
+      findings.push({
+        id: 'shift-timeline-compression',
+        category: 'Delivery Constraint Conflict',
+        findingKind: 'Delivery Constraint',
+        title: 'Compressed Launch Deadline Conflicts With Round 1 Schedule',
+        severity: 'Critical',
+        reason:
+          'Follow-up reply accelerates the target launch date compared to the Round 1 schedule without reducing scoped deliverables.',
+        exactQuote: extractExactClientQuote(
+          groundedClientText,
+          /\b(asap|urgent|sooner|earlier|this week|next week|within \d+ days?|cut timeline)\b/i,
+        ),
+        deliverableText:
+          'Re-align MVP launch deliverables or confirm phased rollout for accelerated deadline',
+      });
+    }
+  }
+
+  // 2. Flag delivery constraint compression (urgent/tight budget + high-complexity scope)
+  const urgencyOrBudgetPattern =
+    /\b(asap|urgent|within (?:a |1 |2 )?(?:week|weeks|days)|tight budget|fixed budget|no extra cost|low budget)\b/i;
+  if (urgencyOrBudgetPattern.test(groundedClientText)) {
+    const activeDomains = SCOPE_SHIFT_DOMAINS.filter((d) => d.pattern.test(fullContextText));
+    if (activeDomains.length >= 2) {
+      findings.push({
+        id: 'constraint-timeline-vs-complexity',
+        category: 'Delivery Constraint Conflict',
+        findingKind: 'Delivery Constraint',
+        title: `Tight Timeline / Budget Constraint vs. ${activeDomains.length} Complex Subsystems`,
+        severity: 'Critical',
+        reason: `Client cited an urgent schedule or strict budget cap while requesting multiple complex subsystems (${activeDomains
+          .map((d) => d.label)
+          .slice(0, 3)
+          .join(', ')}), creating high delivery risk.`,
+        exactQuote: extractExactClientQuote(groundedClientText, urgencyOrBudgetPattern),
+        deliverableText:
+          'Define strict Version 1 MVP scope boundary and defer secondary features to Phase 2',
+      });
+    }
+  }
+
+  // 3. Flag direct technical / scope contradictions
+  for (const conflict of CONTRADICTION_RULES) {
+    if (conflict.patternA.test(fullContextText) && conflict.patternB.test(fullContextText)) {
+      findings.push({
+        id: conflict.id,
+        category: 'Scope Boundary Conflict',
+        findingKind: 'Scope Conflict',
+        title: conflict.title,
+        severity: 'Critical',
+        reason: conflict.reason,
+        exactQuote:
+          extractExactClientQuote(groundedClientText, conflict.patternA) ||
+          extractExactClientQuote(fullContextText, conflict.patternB),
+        deliverableText: conflict.deliverableText,
+      });
+    }
+  }
+
+  // 4. Flag hidden technical dependencies grounded in exact client quotes
   for (const rule of DEPENDENCY_RULES) {
     const clientMatch = rule.triggerPattern.test(groundedClientText);
     const contextMatch = rule.triggerPattern.test(fullContextText);
@@ -237,6 +416,7 @@ export function analyzeScopeDependencies(
     findings.push({
       id: rule.id,
       category: rule.category,
+      findingKind: 'Dependency',
       title: rule.title,
       severity: rule.severity,
       reason: rule.reason,

@@ -67,7 +67,7 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const API_FETCH_TIMEOUT_MS = 15000;
+const API_FETCH_TIMEOUT_MS = 45000;
 
 async function fetchWithTimeout(
   url: string,
@@ -99,6 +99,10 @@ function sectionToDefaultSlide(section: NavSectionId): SlideNumber {
   if (section === 'section-question-image') return 5;
   return 1;
 }
+
+const HERO_HEADLINE =
+  'Turn vague client messages into scoped, ready-to-send project briefs.';
+const HERO_WORDS = HERO_HEADLINE.split(' ');
 
 const PREVIEW_STEPS = [
   {
@@ -185,7 +189,6 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestTurnRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollSectionRef = useRef<NavSectionId | null>(null);
-  const programmaticScrollUntilRef = useRef<number>(0);
   const [turns, setTurns] = useState<BriefThreadTurn[]>(
     () => initialWorkspace?.turns ?? [],
   );
@@ -208,7 +211,9 @@ export default function App() {
   const [isExampleGenerating, setIsExampleGenerating] = useState(false);
   const [isExampleUpdatingAnswers, setIsExampleUpdatingAnswers] = useState(false);
   const [exampleErrorMessage, setExampleErrorMessage] = useState<string | null>(null);
-  const [hasAnalyzedExample, setHasAnalyzedExample] = useState(false);
+  const [hasAnalyzedExample, setHasAnalyzedExample] = useState<boolean>(
+    () => initialWorkspace?.hasAnalyzedExample ?? false,
+  );
   const latestExampleTurnRef = useRef<HTMLDivElement | null>(null);
 
   // Shared UI modal, post-generation scroll, round switcher & slide pagination
@@ -220,6 +225,12 @@ export default function App() {
     intake: 1,
     example: 1,
   });
+  const [stepChecksByTurnId, setStepChecksByTurnId] = useState<
+    Record<string, { confirm: boolean; missing: boolean; recheck: boolean }>
+  >(() => initialWorkspace?.stepChecksByTurnId ?? {});
+  const [emailDraftByTurnId, setEmailDraftByTurnId] = useState<
+    Record<string, { subject: string; body: string; isCustomized: boolean }>
+  >(() => initialWorkspace?.emailDraftByTurnId ?? {});
   const [pendingReportScroll, setPendingReportScroll] = useState<{
     target: WorkspaceView;
     nonce: number;
@@ -262,6 +273,24 @@ export default function App() {
   const availableRounds = activeTurns.map((turn) => turn.turnNumber);
   const activeRound = activeRoundByView[activeView];
 
+  const [visibleHeroWords, setVisibleHeroWords] = useState<number>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return HERO_WORDS.length;
+    }
+    return 1;
+  });
+
+  useEffect(() => {
+    if (visibleHeroWords >= HERO_WORDS.length) return;
+    const timer = window.setTimeout(() => {
+      setVisibleHeroWords((count) => Math.min(HERO_WORDS.length, count + 1));
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [visibleHeroWords]);
+
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -281,6 +310,9 @@ export default function App() {
       selectedExampleId,
       exampleInputText,
       exampleTurns,
+      hasAnalyzedExample,
+      stepChecksByTurnId,
+      emailDraftByTurnId,
     });
   }, [
     activeView,
@@ -290,6 +322,9 @@ export default function App() {
     selectedExampleId,
     exampleInputText,
     exampleTurns,
+    hasAnalyzedExample,
+    stepChecksByTurnId,
+    emailDraftByTurnId,
   ]);
 
   useEffect(() => {
@@ -422,25 +457,6 @@ export default function App() {
     setAttachment(null);
   }
 
-  function scrollToSection(section: NavSectionId) {
-    const directTarget = document.getElementById(section);
-    if (directTarget) {
-      programmaticScrollUntilRef.current = Date.now() + 900;
-      setActiveSection(section);
-      directTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return true;
-    }
-    if (section === 'section-question-image') {
-      const fallbackTarget = document.getElementById('section-instructions');
-      if (fallbackTarget) {
-        programmaticScrollUntilRef.current = Date.now() + 900;
-        setActiveSection('section-instructions');
-        fallbackTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        return true;
-      }
-    }
-    return false;
-  }
 
   function handleSelectSlide(target: WorkspaceView, slide: SlideNumber) {
     setActiveSlideByView((prev) => ({ ...prev, [target]: slide }));
@@ -493,7 +509,6 @@ export default function App() {
   }
 
   function handleSelectRound(roundNumber: number) {
-    programmaticScrollUntilRef.current = Date.now() + 500;
     setActiveRoundByView((prev) => ({ ...prev, [activeView]: roundNumber }));
 
     if (activeView === 'intake' && turns.length === 0) {
@@ -603,8 +618,7 @@ export default function App() {
   }
 
   async function handleAnalyzeExample(overrideText?: string, forcedEngine?: AnalysisEngine) {
-    if (isExampleGenerating) return;
-    if (!overrideText && hasAnalyzedExample) return;
+    if (isExampleGenerating || hasAnalyzedExample) return;
     const rawCandidate = overrideText ?? exampleInputText;
     const validation = validateClientInput(rawCandidate, false, 'example');
     if (!validation.ok) {
@@ -793,6 +807,8 @@ export default function App() {
     setMalformedSignoffError(false);
     setPreviewSignoffTarget(null);
     setAnswerModalTarget(null);
+    setStepChecksByTurnId({});
+    setEmailDraftByTurnId({});
     setActiveView('intake');
     setActiveSection('intake');
     handleResetIntake();
@@ -872,6 +888,25 @@ export default function App() {
     void copyToClipboard(formatBriefAsMarkdown(turn.brief), 'full', turn.id);
   }
 
+  function handleDownloadBrief(turn: BriefThreadTurn) {
+    const markdown = formatBriefAsMarkdown(turn.brief);
+    const slug =
+      turn.brief.projectTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'project-brief';
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `briefready-${slug}-round-${turn.turnNumber}.md`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded Round ${turn.turnNumber} brief (.md)`);
+  }
+
   function handleCopyClientEmail(turn: BriefThreadTurn) {
     void copyToClipboard(formatClientFollowUpEmail(turn.brief), 'email', turn.id);
   }
@@ -893,6 +928,13 @@ export default function App() {
     payload: SignoffPayload,
   ) {
     const byId = new Map(payload.deliverables.map((item) => [item.id, item]));
+    const syncedQuestionAnswers = payload.openQuestions
+      .map((question, idx) => ({
+        question,
+        answer: (payload.questionAnswers?.[idx] ?? '').trim(),
+      }))
+      .filter((entry) => entry.answer.length > 0);
+
     updateTurnBrief(target, turnId, (prev) => ({
       ...prev,
       deliverables: prev.deliverables.map((item) => {
@@ -904,6 +946,8 @@ export default function App() {
           clientComment: updated.comment?.trim() ? updated.comment.trim() : undefined,
         };
       }),
+      clientQuestionAnswers:
+        syncedQuestionAnswers.length > 0 ? syncedQuestionAnswers : undefined,
       clientSignoff:
         payload.lockedAt && payload.clientName
           ? {
@@ -1092,6 +1136,12 @@ export default function App() {
       workspaceTurns[workspaceTurns.length - 1];
     const isLatestTurn = selectedTurn.id === workspaceTurns[workspaceTurns.length - 1].id;
     const isAllConfirmedRound = selectedTurn.turnNumber >= 3;
+    const isRoundRequirementsConfirmed =
+      isAllConfirmedRound ||
+      Boolean(selectedTurn.brief.clientSignoff) ||
+      (selectedTurn.brief.missingDecisions.length === 0 &&
+        selectedTurn.brief.unclearWording.length === 0 &&
+        selectedTurn.brief.confirmedRequirements.length > 0);
     const maxSlide: SlideNumber = isAllConfirmedRound ? 5 : 6;
     const currentSlide = Math.min(activeSlideByView[target], maxSlide) as SlideNumber;
 
@@ -1156,7 +1206,9 @@ export default function App() {
           <div
             role="tablist"
             aria-label="Brief slide pages"
-            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2"
+            className={`grid grid-cols-2 sm:grid-cols-3 ${
+              isAllConfirmedRound ? 'lg:grid-cols-5' : 'lg:grid-cols-6'
+            } gap-2`}
           >
             {slideDefs.map((slide) => {
               const isSelected = currentSlide === slide.num;
@@ -1189,6 +1241,37 @@ export default function App() {
           </div>
         </div>
 
+        <div
+          aria-label={
+            isRoundRequirementsConfirmed
+              ? 'All requirements confirmed — All Done'
+              : 'Requirements not yet confirmed — Not Yet Done'
+          }
+          className={`relative w-full h-10 overflow-hidden rounded-xl border backdrop-blur-md shadow-md flex items-center ${
+            isRoundRequirementsConfirmed
+              ? 'border-green-500/70 bg-green-950/90'
+              : 'border-red-500/70 bg-red-950/90'
+          }`}
+        >
+          <div className="all-done-slide-track gap-2 whitespace-nowrap px-4">
+            {isRoundRequirementsConfirmed ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-green-400 shrink-0" aria-hidden="true" />
+                <span className="font-display text-sm sm:text-base font-bold tracking-wide text-green-400">
+                  All Done
+                </span>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" aria-hidden="true" />
+                <span className="font-display text-sm sm:text-base font-bold tracking-wide text-red-400">
+                  Not Yet Done
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
         {/* Active Half-Page Slide Content */}
         <motion.div
           key={`${selectedTurn.id}-slide-${currentSlide}`}
@@ -1200,6 +1283,7 @@ export default function App() {
             <BriefOutput
               brief={selectedTurn.brief}
               submittedText={selectedTurn.submittedText}
+              baselineBrief={selectedTurn.turnNumber > 1 ? workspaceTurns[0]?.brief : undefined}
               turnNumber={selectedTurn.turnNumber}
               turnKind={selectedTurn.kind}
               isLatestTurn={isLatestTurn}
@@ -1207,6 +1291,7 @@ export default function App() {
               copiedFull={copiedTurnId === selectedTurn.id}
               copiedEmail={copiedEmailTurnId === selectedTurn.id}
               onCopyBrief={() => handleCopyBrief(selectedTurn)}
+              onDownloadBrief={() => handleDownloadBrief(selectedTurn)}
               onCopyClientEmail={() => handleCopyClientEmail(selectedTurn)}
               onGenerateSignoffLink={() => void handleGenerateSignoffLink(selectedTurn)}
               onPreviewClientView={() =>
@@ -1240,6 +1325,20 @@ export default function App() {
               onReset={resetHandler}
               copiedFull={copiedTurnId === selectedTurn.id}
               isLatestTurn={isLatestTurn}
+              stepChecks={
+                stepChecksByTurnId[selectedTurn.id] ?? {
+                  confirm: false,
+                  missing: false,
+                  recheck: false,
+                }
+              }
+              onStepChecksChange={(nextChecks) =>
+                setStepChecksByTurnId((prev) => ({ ...prev, [selectedTurn.id]: nextChecks }))
+              }
+              emailDraft={emailDraftByTurnId[selectedTurn.id]}
+              onEmailDraftChange={(nextDraft) =>
+                setEmailDraftByTurnId((prev) => ({ ...prev, [selectedTurn.id]: nextDraft }))
+              }
               visibleSlide={
                 currentSlide === 3
                   ? 'recheck-part1'
@@ -1350,7 +1449,7 @@ export default function App() {
         />
 
         <main
-          className={`flex-1 w-full max-w-7xl mx-auto px-6 lg:pl-36 ${
+          className={`flex-1 w-full max-w-7xl mx-auto px-6 lg:pl-40 ${
             availableRounds.length > 0 ? 'lg:pr-36' : ''
           } py-8 md:py-10 space-y-10`}
         >
@@ -1438,8 +1537,31 @@ export default function App() {
                 >
                   <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
                     <div className="space-y-2.5 max-w-2xl">
-                      <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance">
-                        Turn vague client messages into scoped, ready-to-send project briefs.
+                      <h1
+                        aria-label={HERO_HEADLINE}
+                        className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance"
+                      >
+                        {HERO_WORDS.map((word, idx) => {
+                          const isVisible = idx < visibleHeroWords;
+                          const isLastVisible =
+                            idx === visibleHeroWords - 1 &&
+                            visibleHeroWords < HERO_WORDS.length;
+                          return (
+                            <span
+                              key={`${word}-${idx}`}
+                              aria-hidden="true"
+                              className={`transition-opacity duration-200 ${
+                                isVisible ? 'opacity-100' : 'opacity-0 select-none'
+                              }`}
+                            >
+                              {idx > 0 ? ' ' : ''}
+                              {word}
+                              {isLastVisible && (
+                                <span className="inline-block w-[3px] h-[0.88em] ml-1 align-[-0.08em] bg-blue-600 dark:bg-blue-400 animate-pulse rounded-xs" />
+                              )}
+                            </span>
+                          );
+                        })}
                       </h1>
                       <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed">
                         Paste your real client email or chat prompt below. BriefReady surfaces hidden scope risks, missing technical decisions, editable deliverables, and follow-up questions with zero sign-in required.
@@ -1652,43 +1774,50 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={handleResetWorkspace}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>Reset Workspace</span>
-                        </button>
+                      <div className="flex flex-col items-stretch sm:items-end gap-1.5">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleResetWorkspace}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Reset Workspace</span>
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => void handleGenerate()}
-                          disabled={isGenerating || isIntakeRound1Locked}
-                          className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                            isIntakeRound1Locked
-                              ? 'bg-emerald-700/90 text-white opacity-80 cursor-not-allowed'
-                              : 'bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white shadow-xs hover:shadow-sm cursor-pointer disabled:cursor-wait'
-                          }`}
-                        >
-                          {isGenerating ? (
-                            <>
-                              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                              <span>Analyzing Brief...</span>
-                            </>
-                          ) : isIntakeRound1Locked ? (
-                            <>
-                              <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                              <span>Round 1 Analyzed · Locked</span>
-                            </>
-                          ) : (
-                            <>
-                              <span>Generate Structured Brief</span>
-                              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            </>
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleGenerate()}
+                            disabled={isGenerating || isIntakeRound1Locked}
+                            className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                              isIntakeRound1Locked
+                                ? 'bg-emerald-700/90 text-white opacity-80 cursor-not-allowed'
+                                : 'bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white shadow-xs hover:shadow-sm cursor-pointer disabled:cursor-wait'
+                            }`}
+                          >
+                            {isGenerating ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                                <span>Analyzing Brief...</span>
+                              </>
+                            ) : isIntakeRound1Locked ? (
+                              <>
+                                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span>Round 1 Analyzed · Locked</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>Generate Structured Brief</span>
+                                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        {isIntakeRound1Locked && (
+                          <p className="text-xs font-medium text-amber-700 dark:text-amber-300 text-left sm:text-right">
+                            Note: 1st remove 1st workspace or open new tab
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1798,12 +1927,18 @@ export default function App() {
                           <button
                             key={sample.id}
                             type="button"
+                            disabled={hasAnalyzedExample || isExampleGenerating}
                             onClick={() => {
+                              if (hasAnalyzedExample || isExampleGenerating) return;
                               setSelectedExampleId(sample.id);
                               setExampleInputText(sample.text);
                               void handleAnalyzeExample(sample.text);
                             }}
-                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-full border shadow-2xs hover:-translate-y-0.5 hover:shadow-sm active:translate-y-0 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-full border shadow-2xs transition-all duration-200 whitespace-nowrap shrink-0 ${
+                              hasAnalyzedExample
+                                ? 'opacity-55 cursor-not-allowed'
+                                : 'hover:-translate-y-0.5 hover:shadow-sm active:translate-y-0 cursor-pointer'
+                            } ${
                               isSelected
                                 ? 'border-blue-600/40 dark:border-blue-500/50 bg-blue-50/90 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold'
                                 : 'border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white font-medium'
@@ -1863,43 +1998,50 @@ export default function App() {
                       <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     </button>
 
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={handleResetExample}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Reset Example</span>
-                      </button>
+                    <div className="flex flex-col items-stretch sm:items-end gap-1.5">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={handleResetExample}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Reset Example</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleAnalyzeExample()}
-                        disabled={isExampleGenerating || hasAnalyzedExample}
-                        className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                          hasAnalyzedExample
-                            ? 'bg-emerald-700/90 text-white opacity-80 cursor-not-allowed'
-                            : 'bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white shadow-xs hover:shadow-sm cursor-pointer disabled:cursor-wait'
-                        }`}
-                      >
-                        {isExampleGenerating ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                            <span>Analyzing Example Brief...</span>
-                          </>
-                        ) : hasAnalyzedExample ? (
-                          <>
-                            <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>Round 1 Analyzed · Locked</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>Analyze Example Brief</span>
-                            <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          </>
-                        )}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleAnalyzeExample()}
+                          disabled={isExampleGenerating || hasAnalyzedExample}
+                          className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                            hasAnalyzedExample
+                              ? 'bg-emerald-700/90 text-white opacity-80 cursor-not-allowed'
+                              : 'bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white shadow-xs hover:shadow-sm cursor-pointer disabled:cursor-wait'
+                          }`}
+                        >
+                          {isExampleGenerating ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                              <span>Analyzing Example Brief...</span>
+                            </>
+                          ) : hasAnalyzedExample ? (
+                            <>
+                              <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span>Round 1 Analyzed · Locked</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>Analyze Example Brief</span>
+                              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {hasAnalyzedExample && (
+                        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 text-left sm:text-right">
+                          Note: 1st remove 1st workspace or open new tab
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>

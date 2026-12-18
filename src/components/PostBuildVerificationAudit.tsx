@@ -337,91 +337,97 @@ export function PostBuildVerificationAudit({
 
       {/* Side-by-Side Deliverable vs Build Comparison */}
       <div className="rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] divide-y divide-[#E5E7EB] dark:divide-[#1E293B]">
-        {auditSummary.results.map((row) => {
-          const isVerified = row.status === 'Verified';
-          const isPartial = row.status === 'Partial';
+        {auditSummary.results.length === 0 ? (
+          <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+            No deliverables in this brief yet. Add deliverables on Slide 2 to verify build completion here.
+          </div>
+        ) : (
+          auditSummary.results.map((row) => {
+            const isVerified = row.status === 'Verified';
+            const isPartial = row.status === 'Partial';
 
-          return (
-            <div
-              key={row.deliverableId}
-              className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start"
-            >
-              {/* Left: Brief Deliverable */}
-              <div className="lg:col-span-5 space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  <span>BRIEF DELIVERABLE</span>
-                  {row.approvedByClient && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                        Client Approved
-                      </span>
-                    </>
-                  )}
+            return (
+              <div
+                key={row.deliverableId}
+                className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start"
+              >
+                {/* Left: Brief Deliverable */}
+                <div className="lg:col-span-5 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    <span>BRIEF DELIVERABLE</span>
+                    {row.approvedByClient && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                          Client Approved
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
+                    {row.deliverableText}
+                  </p>
                 </div>
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                  {row.deliverableText}
-                </p>
-              </div>
 
-              {/* Middle: Build Evidence */}
-              <div className="lg:col-span-4 space-y-1">
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  BUILD EVIDENCE
-                </p>
-                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  {row.evidenceSnippet}
-                </p>
-              </div>
+                {/* Middle: Build Evidence */}
+                <div className="lg:col-span-4 space-y-1">
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    BUILD EVIDENCE
+                  </p>
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    {row.evidenceSnippet}
+                  </p>
+                </div>
 
-              {/* Right: Status & Quick Override */}
-              <div className="lg:col-span-3 flex flex-col lg:items-end gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${
-                    isVerified
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : isPartial
-                        ? 'text-amber-700 dark:text-amber-400'
-                        : 'text-red-700 dark:text-red-400'
-                  }`}
-                >
-                  {isVerified ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  ) : isPartial ? (
-                    <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{row.status}</span>
-                </span>
+                {/* Right: Status & Quick Override */}
+                <div className="lg:col-span-3 flex flex-col lg:items-end gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${
+                      isVerified
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : isPartial
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-red-700 dark:text-red-400'
+                    }`}
+                  >
+                    {isVerified ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : isPartial ? (
+                      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{row.status}</span>
+                  </span>
 
-                <div
-                  role="group"
-                  aria-label={`Override verification status for ${row.deliverableText}`}
-                  className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222]"
-                >
-                  {(['Verified', 'Partial', 'Missing'] as const).map((statusOption) => {
-                    const active = row.status === statusOption;
-                    return (
-                      <button
-                        key={statusOption}
-                        type="button"
-                        onClick={() => handleOverrideStatus(row.deliverableId, statusOption)}
-                        className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                          active
-                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
-                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        {statusOption}
-                      </button>
-                    );
-                  })}
+                  <div
+                    role="group"
+                    aria-label={`Override verification status for ${row.deliverableText}`}
+                    className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222]"
+                  >
+                    {(['Verified', 'Partial', 'Missing'] as const).map((statusOption) => {
+                      const active = row.status === statusOption;
+                      return (
+                        <button
+                          key={statusOption}
+                          type="button"
+                          onClick={() => handleOverrideStatus(row.deliverableId, statusOption)}
+                          className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-2xs'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {statusOption}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );

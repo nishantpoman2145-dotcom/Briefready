@@ -144,7 +144,7 @@ export function TopBar({
               onClick={() => onSelectSection('example-use')}
               aria-current={activeView === 'example' ? 'page' : undefined}
               className={`pointer-events-auto inline-flex items-center justify-center gap-1.5 min-w-[116px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-black bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white shadow-md hover:shadow-lg transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer touch-manipulation focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
-                activeView === 'example' ? 'ring-2 ring-blue-400/50' : ''
+                activeView === 'example' ? 'ring-2 ring-white/85' : ''
               }`}
             >
               <span>Example Use</span>

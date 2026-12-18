@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CircleHelp,
   Copy,
+  Download,
   Eye,
   Link2,
   ListChecks,
@@ -24,6 +25,7 @@ import { ScopeDependencyAuditPanel } from './ScopeDependencyAuditPanel.tsx';
 interface BriefOutputProps {
   brief: StructuredBrief;
   submittedText?: string;
+  baselineBrief?: StructuredBrief;
   turnNumber: number;
   turnKind: 'initial' | 'client-update';
   isLatestTurn: boolean;
@@ -31,6 +33,7 @@ interface BriefOutputProps {
   copiedFull: boolean;
   copiedEmail: boolean;
   onCopyBrief: () => void;
+  onDownloadBrief?: () => void;
   onCopyClientEmail: () => void;
   onGenerateSignoffLink: () => void;
   onPreviewClientView: () => void;
@@ -47,6 +50,7 @@ interface BriefOutputProps {
 export function BriefOutput({
   brief,
   submittedText,
+  baselineBrief,
   turnNumber,
   turnKind,
   isLatestTurn,
@@ -54,6 +58,7 @@ export function BriefOutput({
   copiedFull,
   copiedEmail,
   onCopyBrief,
+  onDownloadBrief,
   onCopyClientEmail,
   onGenerateSignoffLink,
   onPreviewClientView,
@@ -259,6 +264,17 @@ export function BriefOutput({
                 </>
               )}
             </button>
+
+            {onDownloadBrief && (
+              <button
+                type="button"
+                onClick={onDownloadBrief}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0F172A] hover:bg-white dark:hover:bg-slate-800 shadow-2xs text-slate-800 dark:text-slate-100 transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Download .md</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -502,6 +518,7 @@ export function BriefOutput({
       <ScopeDependencyAuditPanel
         brief={brief}
         submittedText={submittedText}
+        baselineBrief={baselineBrief}
         onAddDeliverable={onAddDeliverable}
       />
       )}
@@ -713,13 +730,26 @@ export function BriefOutput({
                     </div>
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => startEditQuestion(item.id, item.question)}
-                        className="flex-1 text-left text-sm leading-relaxed text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-200 cursor-text"
-                      >
-                        {item.question}
-                      </button>
+                      <div className="flex-1 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditQuestion(item.id, item.question)}
+                          className="w-full text-left text-sm leading-relaxed text-slate-800 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition-colors duration-200 cursor-text"
+                        >
+                          {item.question}
+                        </button>
+                        {(() => {
+                          const syncedAnswer = brief.clientQuestionAnswers?.find(
+                            (qa) => qa.question === item.question && qa.answer.trim().length > 0,
+                          )?.answer;
+                          if (!syncedAnswer) return null;
+                          return (
+                            <p className="text-xs leading-relaxed rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-1.5 text-emerald-900 dark:text-emerald-200">
+                              <span className="font-semibold">Client sign-off answer:</span> {syncedAnswer}
+                            </p>
+                          );
+                        })()}
+                      </div>
                       <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity duration-200">
                         <button
                           type="button"

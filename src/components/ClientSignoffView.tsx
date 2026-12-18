@@ -33,6 +33,9 @@ export function ClientSignoffView({
   const [deliverables, setDeliverables] = useState<SignoffDeliverableItem[]>(
     initialPayload.deliverables,
   );
+  const [questionAnswers, setQuestionAnswers] = useState<string[]>(() =>
+    initialPayload.openQuestions.map((_, idx) => initialPayload.questionAnswers?.[idx] ?? ''),
+  );
   const [openCommentIds, setOpenCommentIds] = useState<Record<string, boolean>>({});
   const [clientName, setClientName] = useState(initialPayload.clientName ?? '');
   const [lockedAt, setLockedAt] = useState<string | undefined>(initialPayload.lockedAt);
@@ -41,11 +44,17 @@ export function ClientSignoffView({
 
   const isLocked = Boolean(lockedAt);
   const approvedCount = deliverables.filter((d) => d.approved).length;
+  const answeredQuestionsCount = questionAnswers.filter((ans) => ans.trim().length > 0).length;
 
-  function buildCurrentPayload(nextLockedAt = lockedAt, nextDeliverables = deliverables): SignoffPayload {
+  function buildCurrentPayload(
+    nextLockedAt = lockedAt,
+    nextDeliverables = deliverables,
+    nextQuestionAnswers = questionAnswers,
+  ): SignoffPayload {
     return {
       ...initialPayload,
       deliverables: nextDeliverables,
+      questionAnswers: nextQuestionAnswers,
       clientName: clientName.trim() || undefined,
       lockedAt: nextLockedAt,
     };
@@ -79,6 +88,17 @@ export function ClientSignoffView({
     setDeliverables(next);
     if (isPreviewMode && onSyncApprovalsToBrief) {
       onSyncApprovalsToBrief(buildCurrentPayload(lockedAt, next));
+    }
+  }
+
+  function handleQuestionAnswerChange(index: number, answer: string) {
+    if (isLocked) return;
+    const next = initialPayload.openQuestions.map((_, idx) =>
+      idx === index ? answer : questionAnswers[idx] ?? '',
+    );
+    setQuestionAnswers(next);
+    if (isPreviewMode && onSyncApprovalsToBrief) {
+      onSyncApprovalsToBrief(buildCurrentPayload(lockedAt, deliverables, next));
     }
   }
 
@@ -193,7 +213,7 @@ export function ClientSignoffView({
                 </span>
               </div>
               <p className="font-mono text-xs text-emerald-100 tabular-nums">
-                Signed timestamp: {formattedLockTime} · {approvedCount} of {deliverables.length} deliverables approved
+                Signed timestamp: {formattedLockTime} · {approvedCount} of {deliverables.length} deliverables approved · {answeredQuestionsCount}/{initialPayload.openQuestions.length} questions answered
               </p>
             </div>
 
@@ -368,21 +388,53 @@ export function ClientSignoffView({
             </ul>
           </section>
 
-          <section className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-3 surface-card">
-            <h2 className="font-display text-base font-semibold tracking-[-0.02em] text-slate-950 dark:text-white pb-2 border-b border-[#E5E7EB] dark:border-[#1E293B]">
-              Open Questions ({initialPayload.openQuestions.length})
-            </h2>
+          <section className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-4 surface-card">
+            <div className="flex items-center justify-between gap-3 pb-2 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+              <h2 className="font-display text-base font-semibold tracking-[-0.02em] text-slate-950 dark:text-white">
+                Open Questions ({initialPayload.openQuestions.length})
+              </h2>
+              {initialPayload.openQuestions.length > 0 && (
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {answeredQuestionsCount}/{initialPayload.openQuestions.length} answered
+                </span>
+              )}
+            </div>
             {initialPayload.openQuestions.length === 0 ? (
               <p className="text-sm text-emerald-700 dark:text-emerald-400">
                 No open questions remaining.
               </p>
             ) : (
-              <ol className="space-y-2 text-sm text-slate-700 dark:text-slate-300 list-decimal list-inside">
-                {initialPayload.openQuestions.map((q, idx) => (
-                  <li key={idx} className="leading-relaxed">
-                    {q}
-                  </li>
-                ))}
+              <ol className="space-y-4">
+                {initialPayload.openQuestions.map((q, idx) => {
+                  const answerValue = questionAnswers[idx] ?? '';
+                  return (
+                    <li key={idx} className="space-y-2">
+                      <p className="text-sm font-medium leading-relaxed text-slate-800 dark:text-slate-200">
+                        <span className="font-mono text-xs font-semibold text-slate-400 dark:text-slate-500 mr-2 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')}.
+                        </span>
+                        {q}
+                      </p>
+                      {isLocked ? (
+                        <p className="text-xs leading-relaxed rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3 py-2 text-slate-700 dark:text-slate-300">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            Client answer:
+                          </span>{' '}
+                          {answerValue.trim() ? answerValue : 'No answer provided'}
+                        </p>
+                      ) : (
+                        <textarea
+                          rows={2}
+                          value={answerValue}
+                          onChange={(e) => handleQuestionAnswerChange(idx, e.target.value)}
+                          placeholder="Type your answer to this open question..."
+                          aria-label={`Answer for open question ${idx + 1}`}
+                          className="textarea-inner-shadow w-full rounded-lg border border-[#E5E7EB] dark:border-[#1E293B] bg-[#FAFAFA] dark:bg-[#0B1222] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#0F172A] focus:border-blue-600 focus:outline-none resize-y"
+                        />
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </section>

@@ -58,10 +58,21 @@ export function buildJudgeDemoScenario(): {
   const allDeliverables = [...enhancedDeliverables, ...preAddedDependencies];
   const nowIso = new Date().toISOString();
 
+  const demoQuestionAnswers = baseBrief.clientQuestions
+    .slice(0, 2)
+    .map((q, idx) => ({
+      question: q.question,
+      answer:
+        idx === 0
+          ? 'Confirmed — launching with Stripe USD, Google Calendar sync, and 25 merch SKUs in Phase 1.'
+          : 'Email + Google login for members; Admin RBAC access for 3 studio instructors.',
+    }));
+
   const demoBrief = {
     ...baseBrief,
     projectTitle: 'PulseFit Studio — Class Booking & Merch Portal',
     deliverables: allDeliverables,
+    clientQuestionAnswers: demoQuestionAnswers,
     clientSignoff: {
       clientName: 'Jordan Vance (Studio Founder)',
       lockedAt: nowIso,

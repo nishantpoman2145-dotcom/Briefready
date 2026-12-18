@@ -8,15 +8,17 @@ import {
 interface ScopeDependencyAuditPanelProps {
   brief: StructuredBrief;
   submittedText?: string;
+  baselineBrief?: StructuredBrief;
   onAddDeliverable: (text: string) => void;
 }
 
 export function ScopeDependencyAuditPanel({
   brief,
   submittedText,
+  baselineBrief,
   onAddDeliverable,
 }: ScopeDependencyAuditPanelProps) {
-  const findings = analyzeScopeDependencies(brief, submittedText);
+  const findings = analyzeScopeDependencies(brief, submittedText, baselineBrief);
   const criticalCount = findings.filter((f) => f.severity === 'Critical').length;
   const recommendedCount = findings.filter((f) => f.severity === 'Recommended').length;
 
@@ -29,10 +31,10 @@ export function ScopeDependencyAuditPanel({
         <div className="space-y-1">
           <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
             <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-            <span>Scope &amp; Dependency Audit</span>
+            <span>Scope, Conflict &amp; Dependency Audit</span>
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Hidden technical prerequisites grounded in your client&apos;s exact request text. Add missing items straight into Deliverables.
+            Reference-grounded checker flagging shifting scope conflicts, delivery constraint risks, and hidden technical dependencies.
           </p>
         </div>
 
@@ -45,7 +47,7 @@ export function ScopeDependencyAuditPanel({
 
       {findings.length === 0 ? (
         <p className="text-sm text-emerald-700 dark:text-emerald-400 font-medium py-2">
-          No unaddressed hidden technical dependencies detected for the current scope.
+          No scope boundary conflicts, delivery constraint risks, or hidden dependencies detected.
         </p>
       ) : (
         <ul className="divide-y divide-[#E5E7EB] dark:divide-[#1E293B]">
@@ -55,6 +57,7 @@ export function ScopeDependencyAuditPanel({
               finding.deliverableText,
             );
             const isCritical = finding.severity === 'Critical';
+            const kindLabel = finding.findingKind ?? 'Dependency';
 
             return (
               <li
@@ -76,6 +79,12 @@ export function ScopeDependencyAuditPanel({
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       )}
                       <span>{finding.severity}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                      ·
+                    </span>
+                    <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">
+                      {kindLabel}
                     </span>
                     <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
                       ·

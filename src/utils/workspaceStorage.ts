@@ -6,6 +6,18 @@ const JUDGE_BANNER_DISMISSED_KEY = 'briefready-judge-banner-dismissed';
 export type StoredWorkspaceView = 'intake' | 'example';
 export type StoredAnalysisEngine = 'auto' | 'local';
 
+export interface StoredStepChecks {
+  confirm: boolean;
+  missing: boolean;
+  recheck: boolean;
+}
+
+export interface StoredEmailDraft {
+  subject: string;
+  body: string;
+  isCustomized: boolean;
+}
+
 export interface PersistedWorkspaceState {
   v: 1;
   activeView: StoredWorkspaceView;
@@ -15,6 +27,9 @@ export interface PersistedWorkspaceState {
   selectedExampleId: string;
   exampleInputText: string;
   exampleTurns: BriefThreadTurn[];
+  hasAnalyzedExample?: boolean;
+  stepChecksByTurnId?: Record<string, StoredStepChecks>;
+  emailDraftByTurnId?: Record<string, StoredEmailDraft>;
 }
 
 function isValidTurnArray(value: unknown): value is BriefThreadTurn[] {
@@ -36,6 +51,38 @@ function isValidTurnArray(value: unknown): value is BriefThreadTurn[] {
       Array.isArray(t.brief?.clientQuestions)
     );
   });
+}
+
+function sanitizeStepChecksMap(value: unknown): Record<string, StoredStepChecks> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const output: Record<string, StoredStepChecks> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Partial<StoredStepChecks>;
+    output[key] = {
+      confirm: Boolean(item.confirm),
+      missing: Boolean(item.missing),
+      recheck: Boolean(item.recheck),
+    };
+  }
+  return output;
+}
+
+function sanitizeEmailDraftMap(value: unknown): Record<string, StoredEmailDraft> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const output: Record<string, StoredEmailDraft> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Partial<StoredEmailDraft>;
+    if (typeof item.subject === 'string' && typeof item.body === 'string') {
+      output[key] = {
+        subject: item.subject,
+        body: item.body,
+        isCustomized: Boolean(item.isCustomized),
+      };
+    }
+  }
+  return output;
 }
 
 export function loadWorkspaceState(): Partial<PersistedWorkspaceState> | null {
@@ -69,6 +116,17 @@ export function loadWorkspaceState(): Partial<PersistedWorkspaceState> | null {
     }
     if (isValidTurnArray(parsed.exampleTurns)) {
       result.exampleTurns = parsed.exampleTurns;
+    }
+    if (typeof parsed.hasAnalyzedExample === 'boolean') {
+      result.hasAnalyzedExample = parsed.hasAnalyzedExample;
+    }
+    const stepChecks = sanitizeStepChecksMap(parsed.stepChecksByTurnId);
+    if (stepChecks) {
+      result.stepChecksByTurnId = stepChecks;
+    }
+    const emailDrafts = sanitizeEmailDraftMap(parsed.emailDraftByTurnId);
+    if (emailDrafts) {
+      result.emailDraftByTurnId = emailDrafts;
     }
 
     return result;
