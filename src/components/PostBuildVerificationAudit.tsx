@@ -190,7 +190,7 @@ export function PostBuildVerificationAudit({
     <div className="rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white/80 dark:bg-[#0B1222]/80 p-5 space-y-5">
       {/* Header & Score Summary */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-[#E5E7EB] dark:border-[#1E293B]">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0 flex-1">
           <h4 className="font-display text-base font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2">
             <ScanSearch className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
             <span>Post-Build Verification Audit (Website vs. Brief)</span>
@@ -200,7 +200,7 @@ export function PostBuildVerificationAudit({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-baseline gap-2 pr-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Scope Completion

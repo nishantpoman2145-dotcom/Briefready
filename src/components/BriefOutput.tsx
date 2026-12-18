@@ -155,8 +155,8 @@ export function BriefOutput({
       className="scroll-mt-36 md:scroll-mt-28 lg:scroll-mt-20 space-y-6"
     >
       {visiblePart === 'part2' && (
-        <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 surface-card">
-          <div className="space-y-0.5 min-w-0">
+        <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 surface-card">
+          <div className="space-y-0.5 min-w-0 flex-1">
             <p className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
               ROUND {String(turnNumber).padStart(2, '0')} · SLIDE 2 · SCOPE AUDIT &amp; DELIVERABLES
             </p>
@@ -164,7 +164,7 @@ export function BriefOutput({
               {brief.projectTitle}
             </h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onGenerateSignoffLink}
@@ -188,47 +188,46 @@ export function BriefOutput({
       {/* Summary & Action Toolbar */}
       {showPart1 && (
       <div className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 sm:p-7 flex flex-col gap-5 surface-card transition-all duration-200">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-1.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
-              <span>ROUND {String(turnNumber).padStart(2, '0')}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {turnNumber >= 3
-                  ? 'ALL CONFIRMED · FINAL BRIEF'
-                  : turnKind === 'initial'
-                    ? 'INITIAL BRIEF'
-                    : 'UPDATED FROM CLIENT ANSWERS'}
-              </span>
-            </div>
-            <h2 className="font-display text-2xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance">
-              {brief.projectTitle}
-            </h2>
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span>
-                Engine: {brief.source === 'gemini' ? 'Gemini AI' : 'Local Scope Parser'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{brief.confirmedRequirements.length} Confirmed</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{brief.unclearWording.length} Ambiguities</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{brief.missingDecisions.length} Scope Gaps</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{brief.deliverables.length} Deliverables</span>
-            </div>
-            {brief.clientSignoff && (
-              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 pt-0.5">
-                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Scope Approved &amp; Locked by {brief.clientSignoff.clientName} ·{' '}
-                  {new Date(brief.clientSignoff.lockedAt).toLocaleString()}
-                </span>
-              </p>
-            )}
+        <div className="space-y-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+            <span>ROUND {String(turnNumber).padStart(2, '0')}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {turnNumber >= 3
+                ? 'ALL CONFIRMED · FINAL BRIEF'
+                : turnKind === 'initial'
+                  ? 'INITIAL BRIEF'
+                  : 'UPDATED FROM CLIENT ANSWERS'}
+            </span>
           </div>
+          <h2 className="font-display text-2xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance">
+            {brief.projectTitle}
+          </h2>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <span>
+              Engine: {brief.source === 'gemini' ? 'Gemini AI' : 'Local Scope Parser'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{brief.confirmedRequirements.length} Confirmed</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{brief.unclearWording.length} Ambiguities</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{brief.missingDecisions.length} Scope Gaps</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{brief.deliverables.length} Deliverables</span>
+          </div>
+          {brief.clientSignoff && (
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 pt-0.5">
+              <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Scope Approved &amp; Locked by {brief.clientSignoff.clientName} ·{' '}
+                {new Date(brief.clientSignoff.lockedAt).toLocaleString()}
+              </span>
+            </p>
+          )}
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#1E293B] flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={onGenerateSignoffLink}
@@ -304,7 +303,6 @@ export function BriefOutput({
                 <span>Reset Thread</span>
               </button>
             )}
-          </div>
         </div>
       </div>
       )}

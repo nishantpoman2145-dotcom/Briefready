@@ -168,8 +168,8 @@ export function ConfirmRecheckSlide({
 
   const formalEmailCard = (
     <article className="rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-4 surface-card transition-all duration-200">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
-        <div className="space-y-1">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+        <div className="space-y-1 min-w-0 flex-1">
           <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
             <Mail className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
             <span>
@@ -185,7 +185,7 @@ export function ConfirmRecheckSlide({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           {isEmailCustomized && (
             <button
               type="button"
@@ -450,7 +450,7 @@ export function ConfirmRecheckSlide({
               className="scroll-mt-36 md:scroll-mt-28 lg:scroll-mt-20 rounded-2xl border border-emerald-800 dark:border-emerald-700 bg-emerald-700 dark:bg-emerald-900 text-white p-6 md:p-8 space-y-5 surface-card transition-all duration-200"
             >
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                <div className="space-y-2 max-w-2xl">
+                <div className="space-y-2 max-w-2xl min-w-0 flex-1">
                   <div className="flex items-center gap-2 font-mono text-xs font-semibold text-emerald-100">
                     <span>ROUND {String(turnNumber).padStart(2, '0')} · FINAL STATUS</span>
                   </div>
@@ -470,7 +470,7 @@ export function ConfirmRecheckSlide({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={onCopyFinalBrief}
@@ -663,8 +663,8 @@ export function ConfirmRecheckSlide({
         id={isLatestTurn ? 'section-question-image' : undefined}
         className="scroll-mt-36 md:scroll-mt-28 lg:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 space-y-4 surface-card transition-all duration-200"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
-          <div className="space-y-1">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-3 border-b border-[#E5E7EB] dark:border-[#1E293B]">
+          <div className="space-y-1 min-w-0 flex-1">
             <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-slate-950 dark:text-white flex items-center gap-2.5">
               <ImageIcon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
               <span>08. Client Missing Info &amp; Recheck Image ({turnNumber} of 2)</span>
@@ -674,7 +674,7 @@ export function ConfirmRecheckSlide({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => void handleCopyImage()}
