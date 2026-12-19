@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CalendarClock,
@@ -41,10 +41,59 @@ export function ClientSignoffView({
   const [lockedAt, setLockedAt] = useState<string | undefined>(initialPayload.lockedAt);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [copiedSignedLink, setCopiedSignedLink] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'synced'>('idle');
 
   const isLocked = Boolean(lockedAt);
   const approvedCount = deliverables.filter((d) => d.approved).length;
   const answeredQuestionsCount = questionAnswers.filter((ans) => ans.trim().length > 0).length;
+
+  useEffect(() => {
+    const sid = initialPayload.sid;
+    if (isPreviewMode || !sid) return;
+    let cancelled = false;
+    void fetch(`/api/signoff/${encodeURIComponent(sid)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { payload?: SignoffPayload } | null) => {
+        if (cancelled || !data?.payload) return;
+        const remote = data.payload;
+        if (remote.lockedAt || !initialPayload.lockedAt) {
+          setDeliverables(remote.deliverables);
+          setQuestionAnswers(
+            initialPayload.openQuestions.map((_, idx) => remote.questionAnswers?.[idx] ?? ''),
+          );
+          if (remote.clientName) setClientName(remote.clientName);
+          setLockedAt(remote.lockedAt);
+          if (remote.lockedAt) {
+            setSyncStatus('synced');
+          }
+        }
+      })
+      .catch(() => {
+        // Offline / local fallback works directly from URL snapshot
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPayload.sid, initialPayload.openQuestions, initialPayload.lockedAt, isPreviewMode]);
+
+  async function persistSignoffToServer(payload: SignoffPayload) {
+    if (!payload.sid) return;
+    setSyncStatus('saving');
+    try {
+      const res = await fetch('/api/signoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid: payload.sid, payload }),
+      });
+      if (res.ok) {
+        setSyncStatus('synced');
+      } else {
+        setSyncStatus('idle');
+      }
+    } catch {
+      setSyncStatus('idle');
+    }
+  }
 
   function buildCurrentPayload(
     nextLockedAt = lockedAt,
@@ -122,6 +171,7 @@ export function ClientSignoffView({
     if (!isPreviewMode) {
       window.history.replaceState(null, '', updatedUrl);
     }
+    void persistSignoffToServer(updatedPayload);
     if (onSyncApprovalsToBrief) {
       onSyncApprovalsToBrief(updatedPayload);
     }
@@ -134,6 +184,7 @@ export function ClientSignoffView({
       const updatedUrl = buildSignoffUrl(updatedPayload);
       window.history.replaceState(null, '', updatedUrl);
     }
+    void persistSignoffToServer(updatedPayload);
     if (onSyncApprovalsToBrief) {
       onSyncApprovalsToBrief(updatedPayload);
     }
@@ -214,6 +265,7 @@ export function ClientSignoffView({
               </div>
               <p className="font-mono text-xs text-emerald-100 tabular-nums">
                 Signed timestamp: {formattedLockTime} · {approvedCount} of {deliverables.length} deliverables approved · {answeredQuestionsCount}/{initialPayload.openQuestions.length} questions answered
+                {syncStatus === 'synced' && ' · Synced to agency workspace'}
               </p>
             </div>
 

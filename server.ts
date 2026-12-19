@@ -1,10 +1,12 @@
 import 'dotenv/config';
+import crypto from 'crypto';
+import fs from 'fs';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import type { StructuredBrief } from './src/types/brief.ts';
+import type { SignoffPayload, StructuredBrief } from './src/types/brief.ts';
 import { parseBriefLocally, updateBriefLocally } from './src/utils/localBriefParser.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -507,7 +509,122 @@ async function updateWithGemini(
   };
 }
 
+const SIGNOFF_ID_RE = /^[a-zA-Z0-9_-]{6,64}$/;
+const MAX_STORED_SIGNOFFS = 500;
+const SIGNOFF_STORE_PATH = path.resolve(__dirname, '.data', 'signoffs.json');
+const signoffStore = new Map<string, { payload: SignoffPayload; updatedAt: string }>();
+
+function loadSignoffStoreFromDisk() {
+  try {
+    if (!fs.existsSync(SIGNOFF_STORE_PATH)) return;
+    const raw = fs.readFileSync(SIGNOFF_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, { payload: SignoffPayload; updatedAt: string }>;
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [sid, entry] of Object.entries(parsed)) {
+      if (SIGNOFF_ID_RE.test(sid) && entry && typeof entry === 'object' && entry.payload) {
+        signoffStore.set(sid, entry);
+      }
+    }
+  } catch {
+    // Non-fatal if .data/signoffs.json does not exist or cannot be read
+  }
+}
+
+function persistSignoffStoreToDisk() {
+  try {
+    fs.mkdirSync(path.dirname(SIGNOFF_STORE_PATH), { recursive: true });
+    const obj: Record<string, { payload: SignoffPayload; updatedAt: string }> = {};
+    for (const [sid, entry] of signoffStore.entries()) {
+      obj[sid] = entry;
+    }
+    fs.writeFileSync(SIGNOFF_STORE_PATH, JSON.stringify(obj), 'utf8');
+  } catch {
+    // Ignore disk write failure on read-only hosts; in-memory store still serves active process
+  }
+}
+
+function sanitizeServerSignoffPayload(raw: unknown, sid: string): SignoffPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const candidate = raw as Partial<SignoffPayload>;
+  if (typeof candidate.projectTitle !== 'string' || !candidate.projectTitle.trim()) return null;
+
+  const deliverables = Array.isArray(candidate.deliverables)
+    ? (candidate.deliverables as unknown[])
+        .filter(
+          (item): item is { id?: string; text: string; approved?: boolean; comment?: string } =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as { text?: unknown }).text === 'string' &&
+            (item as { text: string }).text.trim().length > 0,
+        )
+        .slice(0, 100)
+        .map((d, idx) => ({
+          id: typeof d.id === 'string' && d.id.trim() ? d.id.trim().slice(0, 80) : `del-${idx + 1}`,
+          text: d.text.trim().slice(0, 500),
+          approved: Boolean(d.approved),
+          comment: typeof d.comment === 'string' && d.comment.trim() ? d.comment.trim().slice(0, 1000) : undefined,
+        }))
+    : [];
+
+  const openQuestions = Array.isArray(candidate.openQuestions)
+    ? candidate.openQuestions
+        .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+        .slice(0, 50)
+        .map((q) => q.trim().slice(0, 500))
+    : [];
+
+  const questionAnswers = Array.isArray(candidate.questionAnswers)
+    ? openQuestions.map((_, idx) => {
+        const val = candidate.questionAnswers?.[idx];
+        return typeof val === 'string' ? val.trim().slice(0, 1000) : '';
+      })
+    : undefined;
+
+  return {
+    v: 1,
+    sid,
+    projectTitle: candidate.projectTitle.trim().slice(0, 180),
+    timeline:
+      typeof candidate.timeline === 'string' && candidate.timeline.trim()
+        ? candidate.timeline.trim().slice(0, 400)
+        : 'TBD',
+    assumptions: Array.isArray(candidate.assumptions)
+      ? candidate.assumptions
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .slice(0, 50)
+          .map((a) => a.trim().slice(0, 500))
+      : [],
+    confirmedScope: Array.isArray(candidate.confirmedScope)
+      ? candidate.confirmedScope
+          .filter(
+            (item): item is { title: string; detail: string } =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              typeof item.title === 'string' &&
+              typeof item.detail === 'string',
+          )
+          .slice(0, 60)
+          .map((item) => ({
+            title: item.title.trim().slice(0, 200),
+            detail: item.detail.trim().slice(0, 600),
+          }))
+      : [],
+    deliverables,
+    openQuestions,
+    questionAnswers,
+    clientName:
+      typeof candidate.clientName === 'string' && candidate.clientName.trim()
+        ? candidate.clientName.trim().slice(0, 120)
+        : undefined,
+    lockedAt:
+      typeof candidate.lockedAt === 'string' && !Number.isNaN(Date.parse(candidate.lockedAt))
+        ? candidate.lockedAt
+        : undefined,
+  };
+}
+
 async function startServer() {
+  loadSignoffStoreFromDisk();
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
@@ -516,6 +633,58 @@ async function startServer() {
       ok: true,
       geminiConfigured: Boolean(getConfiguredApiKey()),
     });
+  });
+
+  app.get('/api/signoff/:sid', (req: Request, res: Response) => {
+    const sid = typeof req.params.sid === 'string' ? req.params.sid.trim() : '';
+    if (!SIGNOFF_ID_RE.test(sid)) {
+      res.status(400).json({ error: 'Invalid sign-off identifier.' });
+      return;
+    }
+    const existing = signoffStore.get(sid);
+    if (!existing) {
+      res.status(404).json({ error: 'Sign-off record not found.' });
+      return;
+    }
+    res.json({
+      sid,
+      payload: existing.payload,
+      updatedAt: existing.updatedAt,
+    });
+  });
+
+  app.post('/api/signoff', (req: Request, res: Response) => {
+    const body = req.body as { sid?: unknown; payload?: unknown };
+    const candidatePayload = body?.payload ?? body;
+    const rawSid =
+      typeof body?.sid === 'string'
+        ? body.sid.trim()
+        : typeof (candidatePayload as { sid?: unknown })?.sid === 'string'
+          ? String((candidatePayload as { sid?: unknown }).sid).trim()
+          : '';
+
+    const sid = SIGNOFF_ID_RE.test(rawSid)
+      ? rawSid
+      : `so-${crypto.randomBytes(6).toString('hex')}`;
+
+    const sanitized = sanitizeServerSignoffPayload(candidatePayload, sid);
+    if (!sanitized) {
+      res.status(400).json({ error: 'Invalid sign-off payload.' });
+      return;
+    }
+
+    if (signoffStore.size >= MAX_STORED_SIGNOFFS && !signoffStore.has(sid)) {
+      const oldestKey = signoffStore.keys().next().value;
+      if (oldestKey) {
+        signoffStore.delete(oldestKey);
+      }
+    }
+
+    const updatedAt = new Date().toISOString();
+    signoffStore.set(sid, { payload: sanitized, updatedAt });
+    persistSignoffStoreToDisk();
+
+    res.json({ sid, payload: sanitized, updatedAt });
   });
 
   app.post('/api/analyze-brief', async (req: Request, res: Response) => {

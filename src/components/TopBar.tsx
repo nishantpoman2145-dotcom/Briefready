@@ -1,5 +1,17 @@
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpRight, Check, CheckCircle2, Copy } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  Compass,
+  Copy,
+  HelpCircle,
+  Home,
+  Layers,
+  MoreVertical,
+} from 'lucide-react';
+import type { InfoPageId } from './InfoPages.tsx';
 
 export type NavSectionId =
   | 'intake'
@@ -13,9 +25,11 @@ interface TopBarProps {
   hasBrief: boolean;
   copiedFull: boolean;
   activeSection: NavSectionId;
+  activeInfoPage: InfoPageId | null;
   availableRounds: number[];
   activeRound: number;
   onSelectSection: (section: NavSectionId) => void;
+  onSelectInfoPage: (page: InfoPageId | null) => void;
   onSelectRound: (round: number) => void;
   onCopyBrief: () => void;
 }
@@ -46,12 +60,55 @@ export function TopBar({
   hasBrief,
   copiedFull,
   activeSection,
+  activeInfoPage,
   availableRounds,
   activeRound,
   onSelectSection,
+  onSelectInfoPage,
   onSelectRound,
   onCopyBrief,
 }: TopBarProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuOpen]);
+
+  const menuItems: Array<{
+    id: 'home' | InfoPageId;
+    label: string;
+    icon: typeof Home;
+  }> = [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'how-it-works', label: 'How It Work', icon: HelpCircle },
+    { id: 'features', label: 'Features', icon: Layers },
+    { id: 'what-the-use', label: 'What the Use', icon: Compass },
+  ];
+
+  function handleMenuPick(id: 'home' | InfoPageId) {
+    setMenuOpen(false);
+    if (id === 'home') {
+      onSelectInfoPage(null);
+      onSelectSection('intake');
+    } else {
+      onSelectInfoPage(id);
+    }
+  }
   function renderTabButtons(mobile = false) {
     return NAV_TABS.map((tab) => {
       const isActive = activeSection === tab.id;
@@ -160,7 +217,7 @@ export function TopBar({
           {renderTabButtons(false)}
         </nav>
 
-        <div className="relative shrink-0">
+        <div className="relative flex items-center gap-2 shrink-0">
           {hasBrief ? (
             <button
               type="button"
@@ -182,7 +239,10 @@ export function TopBar({
           ) : (
             <button
               type="button"
-              onClick={() => onSelectSection('intake')}
+              onClick={() => {
+                onSelectInfoPage(null);
+                onSelectSection('intake');
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg bg-white hover:bg-slate-100 active:scale-[0.98] text-slate-950 shadow-xs hover:shadow-sm transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
             >
               <span>Client Intake</span>
@@ -190,8 +250,63 @@ export function TopBar({
             </button>
           )}
 
+          {/* 3-vertical-dots quick info menu */}
+          <div ref={menuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="Open menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-lg border transition-all duration-200 cursor-pointer ${
+                menuOpen
+                  ? 'border-white/40 bg-white/20 text-white'
+                  : 'border-white/20 bg-white/10 hover:bg-white/20 text-slate-100'
+              }`}
+            >
+              <MoreVertical className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <AnimatePresence>
+              {menuOpen && (
+                <motion.div
+                  role="menu"
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                  transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute right-0 top-[calc(100%+8px)] w-48 rounded-xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] shadow-xl py-1.5 z-50"
+                >
+                  {menuItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive =
+                      item.id === 'home'
+                        ? activeInfoPage === null && activeView === 'intake' && activeSection === 'intake'
+                        : activeInfoPage === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleMenuPick(item.id)}
+                        className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-semibold text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
           {/* Desktop vertical Round stack anchored directly below Copy Brief */}
-          {availableRounds.length > 0 && (
+          {availableRounds.length > 0 && !activeInfoPage && (
             <div
               aria-label="Brief rounds"
               className="hidden lg:flex flex-col items-end gap-1.5 absolute right-0 top-[calc(100%+18px)] z-20 pointer-events-none"

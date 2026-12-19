@@ -25,8 +25,9 @@
      - **Slide 4 — Post-Build Audit:** Compares a staging/live website URL (via `/api/inspect-url`) or pasted HTML/feature list against approved deliverables, flagging each requirement as `Covered`, `Partial`, or `Missing` with manual override support and Markdown audit export.
      - **Slide 5 — Question Image (or Final Email in Round 3):** Generates a high-DPI downloadable/copyable PNG summary sheet (`briefready-client-questions-image-{round}.png`) listing confirmed scope, ambiguities, missing decisions, and numbered follow-up questions.
      - **Slide 6 — Email & Reply:** Editable formal client email subject/body tailored to the active round, plus a **Upload Client Answers** modal to submit text or image/PDF replies and append **Round 2** and **Round 3 (All Confirmed)** without erasing history.
-3. **Shareable Client Sign-Off Link & Live Preview**
-   - Generates a compressed `?signoff=` URL (`lz-string`) or opens an interactive **Client View Preview** where clients approve/unapprove deliverables, leave item comments, enter their name, and lock scope approval with a timestamp.
+3. **Shareable Client Sign-Off Link & Live Cross-Device Sync**
+   - Generates a live `?signoff=` URL (`lz-string` snapshot + server-backed `signoffId` sync via `/api/signoff`) and an interactive **Client View Preview**. Clients can approve/unapprove deliverables, leave inline comments, answer remaining open questions directly in the browser, and lock scope approval with a timestamp that syncs automatically back into the agency workspace across tabs and devices.
+   - Slide 2 also includes a one-click **Apply Answers to Round 2/3** button whenever a client submits inline question answers via the Sign-Off view.
    - Malformed or truncated `?signoff=` URLs display a clean recovery alert instead of crashing.
 4. **Export & Persistence**
    - **Copy Brief to Clipboard** (Markdown), **Download `.md`** file export, **Copy Follow-Up Email**, and **Download Question Sheet PNG**.
@@ -49,6 +50,7 @@
   - `POST /api/analyze-brief` — analyzes raw text and optional image/PDF attachments via `@google/genai` (`ai.interactions.create`) with structured JSON normalization and local parser support.
   - `POST /api/update-brief` — merges client Round 2/3 replies into the prior brief without losing existing context.
   - `POST /api/inspect-url` — safely fetches public `http`/`https` pages (blocking localhost/private IP ranges and enforcing a 6s timeout), strips markup, and extracts page title, meta description, and readable content for Slide 4 verification.
+  - `POST /api/signoff` & `GET /api/signoff/:sid` — zero-login cross-device synchronization store for shareable `?signoff=` client approvals, inline answers, and scope lock timestamps (paired with the URL snapshot fallback).
 
 ---
 
@@ -68,8 +70,9 @@
 
 ## Testing Details
 
+- **Automated Test Suite (`npm test`):** Verified deterministic test coverage via `npm test` (`tsx --test tests/*.test.ts`) across input validation, Round 1–3 brief parsing, quote-grounded dependency/shifting-conflict auditing, post-build website verification, and LZ sign-off codec round-tripping + malformed payload safety.
 - **Static Typecheck & Build Verification:** Verified zero TypeScript errors via `npm run lint` (`tsc --noEmit`) and clean production bundling via `npm run build` (`vite build`).
-- **API & Fallback Verification:** Exercised `/api/health`, `/api/analyze-brief`, `/api/update-brief`, and `/api/inspect-url` against empty payloads, missing optional fields, and upstream Gemini timeout fallback behavior.
+- **API & Fallback Verification:** Exercised `/api/health`, `/api/analyze-brief`, `/api/update-brief`, `/api/inspect-url`, and `/api/signoff` against empty payloads, missing optional fields, and upstream Gemini timeout fallback behavior.
 - **Core User Journeys Tested:**
   - Empty, `<10` char, and gibberish/keyboard-mash intake rejection with actionable error prompts.
   - Drag-and-drop image/PDF intake validation (type & 8 MB limit).

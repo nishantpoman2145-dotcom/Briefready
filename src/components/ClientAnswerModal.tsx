@@ -5,10 +5,10 @@ import {
   ArrowRight,
   FileText,
   Image as ImageIcon,
-  Loader2,
   Upload,
   X,
 } from 'lucide-react';
+import { BriefReadyLoader } from './BriefReadyLoader.tsx';
 import type { BriefAttachment } from '../types/brief.ts';
 import { validateClientInput } from '../utils/inputValidation.ts';
 
@@ -323,7 +323,7 @@ export function ClientAnswerModal({
             >
               {isSubmitting ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                  <BriefReadyLoader size="sm" />
                   <span>Updating Brief...</span>
                 </>
               ) : (

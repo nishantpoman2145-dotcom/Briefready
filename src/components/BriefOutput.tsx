@@ -45,6 +45,7 @@ interface BriefOutputProps {
   onUpdateQuestion: (id: string, question: string) => void;
   onAddQuestion: (question: string) => void;
   onDeleteQuestion: (id: string) => void;
+  onApplySignoffAnswersToNextRound?: () => void;
 }
 
 export function BriefOutput({
@@ -70,6 +71,7 @@ export function BriefOutput({
   onUpdateQuestion,
   onAddQuestion,
   onDeleteQuestion,
+  onApplySignoffAnswersToNextRound,
 }: BriefOutputProps) {
   const [editingDeliverableId, setEditingDeliverableId] = useState<string | null>(null);
   const [deliverableDraft, setDeliverableDraft] = useState('');
@@ -772,6 +774,25 @@ export function BriefOutput({
               );
             })}
           </ol>
+
+          {isLatestTurn &&
+            turnNumber < 3 &&
+            onApplySignoffAnswersToNextRound &&
+            (brief.clientQuestionAnswers?.length ?? 0) > 0 && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <p className="text-xs font-medium text-emerald-900 dark:text-emerald-200">
+                  Client provided {brief.clientQuestionAnswers?.length} answer(s) via the Sign-Off view. Generate Round {turnNumber + 1} directly from these answers.
+                </p>
+                <button
+                  type="button"
+                  onClick={onApplySignoffAnswersToNextRound}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white shadow-2xs transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Apply Answers to Round {turnNumber + 1}</span>
+                </button>
+              </div>
+            )}
 
           <form onSubmit={handleAddQuestionSubmit} className="pt-2 flex items-center gap-2">
             <input

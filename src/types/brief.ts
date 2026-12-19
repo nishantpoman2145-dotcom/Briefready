@@ -66,6 +66,7 @@ export interface StructuredBrief {
   clientQuestions: ClientQuestionItem[];
   revisionSummary?: RevisionSummary;
   clientSignoff?: ClientSignoffLock;
+  signoffId?: string;
   clientQuestionAnswers?: Array<{ question: string; answer: string }>;
   source: 'gemini' | 'local-parser';
   generatedAt: string;
@@ -116,6 +117,7 @@ export interface SignoffDeliverableItem {
 
 export interface SignoffPayload {
   v: 1;
+  sid?: string;
   projectTitle: string;
   timeline: string;
   assumptions: string[];

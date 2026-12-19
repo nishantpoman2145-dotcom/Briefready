@@ -6,11 +6,11 @@ import {
   Copy,
   Download,
   Globe,
-  Loader2,
   ScanSearch,
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { BriefReadyLoader } from './BriefReadyLoader.tsx';
 import type {
   PostBuildAuditState,
   StructuredBrief,
@@ -268,7 +268,7 @@ export function PostBuildVerificationAudit({
           >
             {isInspectingUrl ? (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                <BriefReadyLoader size="sm" />
                 <span>Inspecting URL...</span>
               </>
             ) : (

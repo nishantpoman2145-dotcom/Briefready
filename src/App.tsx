@@ -11,7 +11,6 @@ import {
   FileText,
   Image as ImageIcon,
   LayoutDashboard,
-  Loader2,
   Lock,
   Moon,
   RotateCcw,
@@ -22,9 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import { BriefOutput } from './components/BriefOutput.tsx';
+import { BriefReadyLoader, BriefReadyLoadingOverlay } from './components/BriefReadyLoader.tsx';
 import { ClientAnswerModal } from './components/ClientAnswerModal.tsx';
 import { ClientSignoffView } from './components/ClientSignoffView.tsx';
 import { ConfirmRecheckSlide } from './components/ConfirmRecheckSlide.tsx';
+import { InfoPages } from './components/InfoPages.tsx';
+import type { InfoPageId } from './components/InfoPages.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import type { NavSectionId } from './components/TopBar.tsx';
 import { buildJudgeDemoScenario } from './data/judgeDemoScenario.ts';
@@ -181,6 +183,7 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<NavSectionId>(() =>
     initialWorkspace?.activeView === 'example' ? 'example-use' : 'intake',
   );
+  const [activeInfoPage, setActiveInfoPage] = useState<InfoPageId | null>(null);
 
   // Client Intake State (completely isolated from Example Use)
   const [inputText, setInputText] = useState(() => initialWorkspace?.inputText ?? '');
@@ -357,6 +360,61 @@ export default function App() {
     };
   }, []);
 
+  const trackedSignoffsKey = [
+    ...turns
+      .filter((t) => Boolean(t.brief.signoffId))
+      .map((t) => `intake:${t.id}:${t.brief.signoffId}`),
+    ...exampleTurns
+      .filter((t) => Boolean(t.brief.signoffId))
+      .map((t) => `example:${t.id}:${t.brief.signoffId}`),
+  ].join('|');
+
+  useEffect(() => {
+    if (externalSignoffPayload || previewSignoffTarget || !trackedSignoffsKey) return;
+
+    const tracked = trackedSignoffsKey.split('|').map((entry) => {
+      const [workspace, turnId, sid] = entry.split(':');
+      return { workspace: workspace as WorkspaceView, turnId, sid };
+    });
+
+    let cancelled = false;
+    async function syncAllTrackedSignoffs() {
+      for (const item of tracked) {
+        try {
+          const res = await fetch(`/api/signoff/${encodeURIComponent(item.sid)}`);
+          if (!res.ok || cancelled) continue;
+          const data = (await res.json()) as { payload?: SignoffPayload };
+          if (!data.payload || cancelled) continue;
+          const remote = data.payload;
+          const hasClientActivity =
+            Boolean(remote.lockedAt) ||
+            Boolean(remote.questionAnswers?.some((ans) => ans.trim().length > 0)) ||
+            remote.deliverables.some((d) => d.approved || Boolean(d.comment?.trim()));
+          if (hasClientActivity) {
+            handleSyncSignoffToTurn(item.workspace, item.turnId, remote);
+          }
+        } catch {
+          // Ignore transient network failures
+        }
+      }
+    }
+
+    void syncAllTrackedSignoffs();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncAllTrackedSignoffs();
+      }
+    }, 6000);
+    const onFocus = () => void syncAllTrackedSignoffs();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [trackedSignoffsKey, externalSignoffPayload, previewSignoffTarget]);
+
   useEffect(() => {
     if (!pendingReportScroll) return;
     const { target } = pendingReportScroll;
@@ -464,7 +522,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function handleSelectInfoPage(page: InfoPageId | null) {
+    setActiveInfoPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function handleSelectSection(section: NavSectionId) {
+    setActiveInfoPage(null);
     if (section === 'intake') {
       pendingScrollSectionRef.current = null;
       setActiveView('intake');
@@ -509,6 +573,7 @@ export default function App() {
   }
 
   function handleSelectRound(roundNumber: number) {
+    setActiveInfoPage(null);
     setActiveRoundByView((prev) => ({ ...prev, [activeView]: roundNumber }));
 
     if (activeView === 'intake' && turns.length === 0) {
@@ -830,6 +895,7 @@ export default function App() {
     setMalformedSignoffError(false);
     setPreviewSignoffTarget(null);
     setErrorMessage(null);
+    setActiveInfoPage(null);
     setActiveView('intake');
     setInputText(demoText);
     setTurns([demoTurn]);
@@ -911,12 +977,35 @@ export default function App() {
     void copyToClipboard(formatClientFollowUpEmail(turn.brief), 'email', turn.id);
   }
 
-  async function handleGenerateSignoffLink(turn: BriefThreadTurn) {
-    const payload = buildSignoffPayloadFromBrief(turn.brief);
+  async function publishSignoffSnapshot(payload: SignoffPayload) {
+    if (!payload.sid) return;
+    try {
+      await fetch('/api/signoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid: payload.sid, payload }),
+      });
+    } catch {
+      // Non-fatal: URL snapshot remains self-contained fallback
+    }
+  }
+
+  function ensureSignoffId(target: WorkspaceView, turn: BriefThreadTurn): StructuredBrief {
+    if (turn.brief.signoffId) return turn.brief;
+    const sid = `so-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const nextBrief: StructuredBrief = { ...turn.brief, signoffId: sid };
+    updateTurnBrief(target, turn.id, (prev) => ({ ...prev, signoffId: prev.signoffId ?? sid }));
+    return nextBrief;
+  }
+
+  async function handleGenerateSignoffLink(target: WorkspaceView, turn: BriefThreadTurn) {
+    const briefWithSid = ensureSignoffId(target, turn);
+    const payload = buildSignoffPayloadFromBrief(briefWithSid);
     const signoffUrl = buildSignoffUrl(payload);
+    void publishSignoffSnapshot(payload);
     try {
       await navigator.clipboard.writeText(signoffUrl);
-      showToast('Client sign-off link copied to clipboard');
+      showToast('Live Client Sign-Off link copied to clipboard');
     } catch {
       setErrorMessage('Clipboard access was denied by the browser. Please copy text manually.');
     }
@@ -937,6 +1026,7 @@ export default function App() {
 
     updateTurnBrief(target, turnId, (prev) => ({
       ...prev,
+      signoffId: payload.sid ?? prev.signoffId,
       deliverables: prev.deliverables.map((item) => {
         const updated = byId.get(item.id);
         if (!updated) return item;
@@ -956,6 +1046,15 @@ export default function App() {
             }
           : undefined,
     }));
+  }
+
+  function handleApplySignoffAnswersToNextRound(target: WorkspaceView, turn: BriefThreadTurn) {
+    const answers = turn.brief.clientQuestionAnswers?.filter((qa) => qa.answer.trim().length > 0) ?? [];
+    if (answers.length === 0) return;
+    const formatted = answers
+      .map((qa, idx) => `${idx + 1}. ${qa.question}\nClient Answer: ${qa.answer}`)
+      .join('\n\n');
+    void submitFollowUpAnswers(target, formatted, null);
   }
 
   function handleOpenAgencyWorkspace() {
@@ -1293,10 +1392,12 @@ export default function App() {
               onCopyBrief={() => handleCopyBrief(selectedTurn)}
               onDownloadBrief={() => handleDownloadBrief(selectedTurn)}
               onCopyClientEmail={() => handleCopyClientEmail(selectedTurn)}
-              onGenerateSignoffLink={() => void handleGenerateSignoffLink(selectedTurn)}
-              onPreviewClientView={() =>
-                setPreviewSignoffTarget({ workspace: target, turnId: selectedTurn.id })
-              }
+              onGenerateSignoffLink={() => void handleGenerateSignoffLink(target, selectedTurn)}
+              onPreviewClientView={() => {
+                const briefWithSid = ensureSignoffId(target, selectedTurn);
+                void publishSignoffSnapshot(buildSignoffPayloadFromBrief(briefWithSid));
+                setPreviewSignoffTarget({ workspace: target, turnId: selectedTurn.id });
+              }}
               onReset={resetHandler}
               onToggleDeliverable={(id) => handleToggleDeliverable(target, selectedTurn.id, id)}
               onUpdateDeliverable={(id, text) =>
@@ -1307,6 +1408,9 @@ export default function App() {
               onUpdateQuestion={(id, q) => handleUpdateQuestion(target, selectedTurn.id, id, q)}
               onAddQuestion={(q) => handleAddQuestion(target, selectedTurn.id, q)}
               onDeleteQuestion={(id) => handleDeleteQuestion(target, selectedTurn.id, id)}
+              onApplySignoffAnswersToNextRound={() =>
+                handleApplySignoffAnswersToNextRound(target, selectedTurn)
+              }
             />
           ) : (
             <ConfirmRecheckSlide
@@ -1439,9 +1543,11 @@ export default function App() {
           hasBrief={Boolean(activeLatestTurn)}
           copiedFull={Boolean(activeLatestTurn && copiedTurnId === activeLatestTurn.id)}
           activeSection={activeSection}
+          activeInfoPage={activeInfoPage}
           availableRounds={availableRounds}
           activeRound={activeRound}
           onSelectSection={handleSelectSection}
+          onSelectInfoPage={handleSelectInfoPage}
           onSelectRound={handleSelectRound}
           onCopyBrief={() => {
             if (activeLatestTurn) handleCopyBrief(activeLatestTurn);
@@ -1527,7 +1633,18 @@ export default function App() {
             </div>
           )}
 
-          {activeView === 'intake' ? (
+          {activeInfoPage ? (
+            <InfoPages
+              page={activeInfoPage}
+              onGoHome={() => {
+                setActiveInfoPage(null);
+                setActiveView('intake');
+                setActiveSection('intake');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onLoadDemo={handleLoadJudgeDemo}
+            />
+          ) : activeView === 'intake' ? (
             activeSection === 'intake' || turns.length === 0 ? (
               <>
                 {/* Hero & Client Intake Controls (White Slide) */}
@@ -1535,8 +1652,8 @@ export default function App() {
                   id="intake"
                   className="scroll-mt-36 md:scroll-mt-28 lg:scroll-mt-20 rounded-2xl border border-[#E5E7EB] dark:border-[#1E293B] bg-white dark:bg-[#131C31] p-6 sm:p-8 space-y-6 surface-card transition-all duration-200"
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
-                    <div className="space-y-2.5 max-w-2xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6 lg:gap-8">
+                    <div className="space-y-4 flex-1 min-w-0">
                       <h1
                         aria-label={HERO_HEADLINE}
                         className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-slate-950 dark:text-white text-balance"
@@ -1563,12 +1680,129 @@ export default function App() {
                           );
                         })}
                       </h1>
-                      <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                      <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
                         Paste your real client email or chat prompt below. BriefReady surfaces hidden scope risks, missing technical decisions, editable deliverables, and follow-up questions with zero sign-in required.
                       </p>
+                      <div className="pt-1">
+                        {renderWorkspaceToolbar()}
+                      </div>
                     </div>
 
-                    {renderWorkspaceToolbar()}
+                    <div
+                      className="relative flex flex-col items-center justify-center shrink-0 sm:w-[230px] md:w-[270px] lg:w-[330px] xl:w-[380px] w-full py-2 [perspective:1100px]"
+                      aria-hidden="true"
+                    >
+                      {/* Soft ambient 3D glow behind sculpture */}
+                      <div className="pointer-events-none absolute inset-6 rounded-full bg-radial from-blue-400/20 via-cyan-300/10 to-transparent dark:from-cyan-400/20 dark:via-blue-500/10 dark:to-transparent blur-2xl" />
+
+                      {/* 3D Floating & Tilted Sculpture Stage */}
+                      <motion.div
+                        className="relative w-full max-w-[230px] sm:max-w-[250px] md:max-w-[270px] lg:max-w-[330px] xl:max-w-[360px] aspect-[6/5] flex items-center justify-center select-none [transform-style:preserve-3d]"
+                        animate={{
+                          y: [0, -8, 0],
+                          rotateX: [7, 12, 7],
+                        }}
+                        transition={{
+                          duration: 4.8,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                      >
+                        {/* Back-tilted 3D orbital track ring */}
+                        <div
+                          className="pointer-events-none absolute inset-[-6%] [transform-style:preserve-3d]"
+                          style={{ transform: 'rotateX(74deg) rotateZ(-8deg)' }}
+                        >
+                          <motion.div
+                            className="w-full h-full rounded-full border border-blue-500/30 dark:border-cyan-300/35 shadow-[0_0_18px_rgba(59,130,246,0.2)]"
+                            animate={{ rotate: [0, 360] }}
+                            transition={{
+                              duration: 10,
+                              repeat: Infinity,
+                              ease: 'linear',
+                            }}
+                          >
+                            <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.95)]" />
+                          </motion.div>
+                        </div>
+
+                        {/* Continuous calm left-to-right 3D spin wrapper (starts seamlessly after 1.5s) */}
+                        <motion.div
+                          className="relative w-full h-full flex items-center justify-center will-change-transform [transform-style:preserve-3d]"
+                          initial={{ rotateY: 0 }}
+                          animate={{ rotateY: 360 }}
+                          transition={{
+                            delay: 1.5,
+                            duration: 14,
+                            repeat: Infinity,
+                            ease: 'linear',
+                          }}
+                        >
+                          {/* Initial 1.5s rapid left-to-right full 3D double-round burst */}
+                          <motion.div
+                            className="relative w-full h-full flex items-center justify-center will-change-transform [transform-style:preserve-3d]"
+                            initial={{ rotateY: 0 }}
+                            animate={{ rotateY: 720 }}
+                            transition={{
+                              duration: 1.5,
+                              ease: 'easeOut',
+                            }}
+                          >
+                            {/* Subtle rear depth slice for true 3D thickness when rotating edge-on */}
+                            <img
+                              src="/assets/hero-pen-icon.png"
+                              alt=""
+                              draggable={false}
+                              className="pointer-events-none absolute inset-0 w-full h-full object-contain opacity-35 brightness-75 blur-[0.4px] [transform:translateZ(-10px)] [backface-visibility:visible]"
+                            />
+                            {/* Mid depth slice */}
+                            <img
+                              src="/assets/hero-pen-icon.png"
+                              alt=""
+                              draggable={false}
+                              className="pointer-events-none absolute inset-0 w-full h-full object-contain opacity-55 brightness-90 [transform:translateZ(-4px)] [backface-visibility:visible]"
+                            />
+                            {/* Crisp front 3D face */}
+                            <img
+                              src="/assets/hero-pen-icon.png"
+                              alt=""
+                              draggable={false}
+                              className="relative w-full h-full object-contain drop-shadow-[0_18px_28px_rgba(37,99,235,0.28)] [transform:translateZ(6px)] [backface-visibility:visible]"
+                            />
+                          </motion.div>
+                        </motion.div>
+
+                        {/* Counter-angled secondary subtle 3D orbit ring */}
+                        <div
+                          className="pointer-events-none absolute inset-[2%] [transform-style:preserve-3d]"
+                          style={{ transform: 'rotateX(70deg) rotateZ(12deg)' }}
+                        >
+                          <motion.div
+                            className="w-full h-full rounded-full border border-dashed border-sky-400/35 dark:border-blue-300/30"
+                            animate={{ rotate: [360, 0] }}
+                            transition={{
+                              duration: 16,
+                              repeat: Infinity,
+                              ease: 'linear',
+                            }}
+                          />
+                        </div>
+                      </motion.div>
+
+                      {/* Dynamic 3D ground contact shadow below floating sculpture */}
+                      <motion.div
+                        className="mt-1 h-3 w-2/3 rounded-full bg-slate-900/20 dark:bg-cyan-400/20 blur-md"
+                        animate={{
+                          scaleX: [1, 0.84, 1],
+                          opacity: [0.65, 0.35, 0.65],
+                        }}
+                        transition={{
+                          duration: 4.8,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                      />
+                    </div>
                   </div>
 
                   {/* Client Intake Workspace Controls */}
@@ -1797,7 +2031,7 @@ export default function App() {
                           >
                             {isGenerating ? (
                               <>
-                                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                                <BriefReadyLoader size="sm" />
                                 <span>Analyzing Brief...</span>
                               </>
                             ) : isIntakeRound1Locked ? (
@@ -2021,7 +2255,7 @@ export default function App() {
                         >
                           {isExampleGenerating ? (
                             <>
-                              <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                              <BriefReadyLoader size="sm" />
                               <span>Analyzing Example Brief...</span>
                             </>
                           ) : hasAnalyzedExample ? (
@@ -2109,6 +2343,10 @@ export default function App() {
             />
             <span>{toastMessage}</span>
           </div>
+        )}
+
+        {(isGenerating || isExampleGenerating || isUpdatingAnswers || isExampleUpdatingAnswers) && (
+          <BriefReadyLoadingOverlay />
         )}
       </div>
     </MotionConfig>

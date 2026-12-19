@@ -39,6 +39,7 @@ export function buildSignoffPayloadFromBrief(brief: StructuredBrief): SignoffPay
 
   return {
     v: 1,
+    sid: brief.signoffId,
     projectTitle: brief.projectTitle,
     timeline: deriveTimeline(brief),
     assumptions,
@@ -137,8 +138,14 @@ export function decodeSignoffPayload(encoded: string): SignoffPayload | null {
         ? parsed.lockedAt
         : undefined;
 
+    const safeSid =
+      typeof parsed.sid === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(parsed.sid.trim())
+        ? parsed.sid.trim()
+        : undefined;
+
     return {
       v: 1,
+      sid: safeSid,
       projectTitle: parsed.projectTitle.trim().slice(0, 180),
       timeline: typeof parsed.timeline === 'string' && parsed.timeline.trim() ? parsed.timeline.trim() : 'TBD',
       assumptions: safeAssumptions,
