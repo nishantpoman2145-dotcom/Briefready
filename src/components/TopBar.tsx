@@ -95,9 +95,9 @@ export function TopBar({
     icon: typeof Home;
   }> = [
     { id: 'home', label: 'Home', icon: Home },
-    { id: 'how-it-works', label: 'How It Work', icon: HelpCircle },
+    { id: 'how-it-works', label: 'How It Works', icon: HelpCircle },
     { id: 'features', label: 'Features', icon: Layers },
-    { id: 'what-the-use', label: 'What the Use', icon: Compass },
+    { id: 'what-the-use', label: "What It's Used For", icon: Compass },
   ];
 
   function handleMenuPick(id: 'home' | InfoPageId) {

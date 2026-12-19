@@ -177,6 +177,7 @@ export default function App() {
   const [engine, setEngine] = useState<AnalysisEngine>(
     () => initialWorkspace?.engine ?? 'auto',
   );
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>(
     () => initialWorkspace?.activeView ?? 'intake',
   );
@@ -303,6 +304,25 @@ export default function App() {
     }
     window.localStorage.setItem('briefready-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { geminiConfigured?: boolean } | null) => {
+        if (cancelled || !data || typeof data.geminiConfigured !== 'boolean') return;
+        setGeminiConfigured(data.geminiConfigured);
+        if (!data.geminiConfigured) {
+          setEngine('local');
+        }
+      })
+      .catch(() => {
+        // Keep current toggle state if health endpoint is temporarily unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     saveWorkspaceState({
@@ -1168,11 +1188,25 @@ export default function App() {
         >
           <button
             type="button"
-            onClick={() => setEngine('auto')}
+            onClick={() => {
+              if (geminiConfigured === false) {
+                showToast('GEMINI_API_KEY is not configured on this server — using Local Scope Parser.');
+                return;
+              }
+              setEngine('auto');
+            }}
+            title={
+              geminiConfigured === false
+                ? 'GEMINI_API_KEY is not configured on this server — using Local Scope Parser'
+                : 'Use Gemini AI with automatic Local Scope Parser fallback'
+            }
+            aria-disabled={geminiConfigured === false}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
-              engine === 'auto'
+              engine === 'auto' && geminiConfigured !== false
                 ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                : geminiConfigured === false
+                  ? 'text-slate-400 dark:text-slate-500 opacity-70 hover:text-slate-600 dark:hover:text-slate-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
             }`}
           >
             Gemini AI

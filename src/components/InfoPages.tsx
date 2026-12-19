@@ -119,7 +119,7 @@ const USE_CASE_CARDS = [
 export function InfoPages({ page, onGoHome, onLoadDemo }: InfoPagesProps) {
   const headerMeta: Record<InfoPageId, { eyebrow: string; title: string; subtitle: string }> = {
     'how-it-works': {
-      eyebrow: 'HOW IT WORK',
+      eyebrow: 'HOW IT WORKS',
       title: 'How BriefReady Works in 4 Simple Steps',
       subtitle: 'Go from a vague client message to a signed, verified project brief without login friction.',
     },
@@ -129,7 +129,7 @@ export function InfoPages({ page, onGoHome, onLoadDemo }: InfoPagesProps) {
       subtitle: 'End-to-end scope extraction, dependency checking, client approval, and launch auditing.',
     },
     'what-the-use': {
-      eyebrow: 'WHAT THE USE',
+      eyebrow: "WHAT IT'S USED FOR",
       title: 'Where BriefReady Is Used',
       subtitle: 'Practical real-world applications for teams turning client requests into finished software.',
     },
